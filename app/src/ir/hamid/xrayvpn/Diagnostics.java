@@ -36,47 +36,47 @@ public final class Diagnostics {
         line(sb, progress, ScanPlan.diagnosticsHeader(appVersion(ctx)));
         String netKey = Store.networkKey(ctx);
         String lastOk = Store.lastOkEngine(ctx, netKey);
-        line(sb, progress, "شبکه‌ی فعلی: " + ScanPlan.networkLabelFa(netKey)
+        line(sb, progress, I18n.t("شبکه‌ی فعلی: ") + ScanPlan.networkLabelFa(netKey)
                 + (lastOk.isEmpty() ? ""
-                   : " · آخرین اتصال موفق روی این شبکه: "
+                   : I18n.t(" · آخرین اتصال موفق روی این شبکه: ")
                      + VpnEngineService.labelOf(lastOk)));
-        line(sb, progress, "گوشی: " + Build.MANUFACTURER + " " + Build.MODEL
-                + " · اندروید " + Build.VERSION.RELEASE
+        line(sb, progress, I18n.t("گوشی: ") + Build.MANUFACTURER + " " + Build.MODEL
+                + I18n.t(" · اندروید ") + Build.VERSION.RELEASE
                 + " (API " + Build.VERSION.SDK_INT + ")"
-                + " · معماری " + Build.SUPPORTED_ABIS[0]);
+                + I18n.t(" · معماری ") + Build.SUPPORTED_ABIS[0]);
         File nativeDir = new File(ctx.getApplicationInfo().nativeLibraryDir);
-        line(sb, progress, "پوشه‌ی هسته‌ها: " + nativeDir.getAbsolutePath());
+        line(sb, progress, I18n.t("پوشه‌ی هسته‌ها: ") + nativeDir.getAbsolutePath());
         checkBinary(sb, progress, new File(nativeDir, "libaether.so"),
-                new String[]{"--version"}, "هسته‌ی Aether");
+                new String[]{"--version"}, I18n.t("هسته‌ی Aether"));
         checkBinary(sb, progress, new File(nativeDir, "libpsiphon.so"),
-                new String[]{"--help"}, "هسته‌ی سایفون");
+                new String[]{"--help"}, I18n.t("هسته‌ی سایفون"));
         checkBinary(sb, progress, new File(nativeDir, "libgojni.so"),
-                null, "هسته‌ی Xray (کتابخانه)");
+                null, I18n.t("هسته‌ی Xray (کتابخانه)"));
 
         File aetherDir = new File(ctx.getFilesDir(), "aether");
         for (String name : new String[]{"aether.toml", "aether-masque.toml",
                 "aether-masque-gool.toml"}) {
             File f = new File(aetherDir, name);
-            line(sb, progress, "هویت " + name + ": "
-                    + (f.exists() ? "موجود (" + f.length() + " بایت)" : "نیست"));
+            line(sb, progress, I18n.t("هویت ") + name + ": "
+                    + (f.exists() ? I18n.t("موجود (") + f.length() + I18n.t(" بایت)") : I18n.t("نیست")));
         }
 
         dns(sb, progress, "api.devices.cloudflare.com");
         dns(sb, progress, "api.cloudflareclient.com");
         dns(sb, progress, "www.cloudflare.com");
-        tcp(sb, progress, "API ثبت کلادفلر (نام)", "api.devices.cloudflare.com", 443);
-        tcp(sb, progress, "API ثبت کلادفلر (IP مستقیم)", "162.159.137.105", 443);
+        tcp(sb, progress, I18n.t("API ثبت کلادفلر (نام)"), "api.devices.cloudflare.com", 443);
+        tcp(sb, progress, I18n.t("API ثبت کلادفلر (IP مستقیم)"), "162.159.137.105", 443);
         // Known MASQUE edge ranges (same families LML-VPN allowlists).
         String[] edges = {"162.159.198.1", "162.159.197.1", "162.159.196.1",
                 "162.159.204.1", "188.114.98.1", "188.114.99.1"};
         int okEdges = 0;
         for (String edge : edges) {
-            if (tcp(sb, progress, "endpoint ماسک " + edge + ":443", edge, 443)) okEdges++;
+            if (tcp(sb, progress, I18n.t("endpoint ماسک ") + edge + ":443", edge, 443)) okEdges++;
         }
-        line(sb, progress, "endpointهای پاسخ‌گو: " + okEdges + " از " + edges.length);
+        line(sb, progress, I18n.t("endpointهای پاسخ‌گو: ") + okEdges + I18n.t(" از ") + edges.length);
         udpDns(sb, progress);
         localBind(sb, progress);
-        line(sb, progress, "پایان تشخیص. اگر وصل نمی‌شوی همین گزارش را بفرست.");
+        line(sb, progress, I18n.t("پایان تشخیص. اگر وصل نمی‌شوی همین گزارش را بفرست."));
         return sb.toString();
     }
 
@@ -88,11 +88,11 @@ public final class Diagnostics {
     private static void checkBinary(StringBuilder sb, Progress p, File bin,
                                     String[] args, String label) {
         if (!bin.exists()) {
-            line(sb, p, label + ": فایل پیدا نشد ✗");
+            line(sb, p, label + I18n.t(": فایل پیدا نشد ✗"));
             return;
         }
-        String base = label + ": موجود (" + (bin.length() / 1048576)
-                + " مگابایت، اجرایی=" + bin.canExecute() + ")";
+        String base = label + I18n.t(": موجود (") + (bin.length() / 1048576)
+                + I18n.t(" مگابایت، اجرایی=") + bin.canExecute() + ")";
         if (args == null) {
             line(sb, p, base);
             return;
@@ -119,11 +119,11 @@ public final class Diagnostics {
             reader.join(1000);
             String first = out.toString().trim();
             if (first.length() > 120) first = first.substring(0, 120);
-            line(sb, p, base + " · اجرا: "
-                    + (done ? "کد خروج " + proc.exitValue() : "بدون خروج (در حال اجرا بود)")
+            line(sb, p, base + I18n.t(" · اجرا: ")
+                    + (done ? I18n.t("کد خروج ") + proc.exitValue() : I18n.t("بدون خروج (در حال اجرا بود)"))
                     + (first.isEmpty() ? "" : " · " + ScanPlan.maskLog(first)));
         } catch (Exception e) {
-            line(sb, p, base + " · اجرا نشد ✗ " + e.getMessage());
+            line(sb, p, base + I18n.t(" · اجرا نشد ✗ ") + e.getMessage());
         }
     }
 
@@ -139,7 +139,7 @@ public final class Diagnostics {
             line(sb, p, "DNS " + host + ": " + ips
                     + " (" + (System.currentTimeMillis() - t0) + "ms)");
         } catch (Exception e) {
-            line(sb, p, "DNS " + host + ": پاسخ نداد ✗ " + e.getMessage());
+            line(sb, p, "DNS " + host + I18n.t(": پاسخ نداد ✗ ") + e.getMessage());
         }
     }
 
@@ -148,11 +148,11 @@ public final class Diagnostics {
         long t0 = System.currentTimeMillis();
         try (Socket s = new Socket()) {
             s.connect(new InetSocketAddress(host, port), 5000);
-            line(sb, p, label + ": وصل شد ✓ ("
+            line(sb, p, label + I18n.t(": وصل شد ✓ (")
                     + (System.currentTimeMillis() - t0) + "ms)");
             return true;
         } catch (Exception e) {
-            line(sb, p, label + ": نشد ✗ " + e.getClass().getSimpleName());
+            line(sb, p, label + I18n.t(": نشد ✗ ") + e.getClass().getSimpleName());
             return false;
         }
     }
@@ -170,18 +170,18 @@ public final class Diagnostics {
             DatagramPacket resp = new DatagramPacket(buf, buf.length);
             long t0 = System.currentTimeMillis();
             sock.receive(resp);
-            line(sb, p, "UDP/DNS به 1.1.1.1: پاسخ گرفت ✓ ("
+            line(sb, p, I18n.t("UDP/DNS به 1.1.1.1: پاسخ گرفت ✓ (")
                     + (System.currentTimeMillis() - t0) + "ms)");
         } catch (Exception e) {
-            line(sb, p, "UDP/DNS به 1.1.1.1: پاسخ نداد ✗ (UDP روی این شبکه بسته/کند است)");
+            line(sb, p, I18n.t("UDP/DNS به 1.1.1.1: پاسخ نداد ✗ (UDP روی این شبکه بسته/کند است)"));
         }
     }
 
     private static void localBind(StringBuilder sb, Progress p) {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
-            line(sb, p, "پورت محلی SOCKS: آزاد است ✓ (پورت " + ss.getLocalPort() + ")");
+            line(sb, p, I18n.t("پورت محلی SOCKS: آزاد است ✓ (پورت ") + ss.getLocalPort() + ")");
         } catch (Exception e) {
-            line(sb, p, "پورت محلی SOCKS: ساخته نشد ✗ " + e.getMessage());
+            line(sb, p, I18n.t("پورت محلی SOCKS: ساخته نشد ✗ ") + e.getMessage());
         }
     }
 

@@ -63,7 +63,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     // ---- shared state read by the UI ----
     public static volatile boolean running = false;
     public static volatile boolean connecting = false;
-    public static volatile String statusText = "قطع است";
+    public static volatile String statusText = I18n.t("قطع است");
     public static volatile String engineLabel = "—";
     public static volatile String engineKey = "";
     public static volatile String connectedName = "";
@@ -155,10 +155,10 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         // rescan tapped while a connect is already in flight): two
         // workers would fight over the core process and TUN.
         if (connecting) {
-            logEvent("درخواست اتصال دوم نادیده گرفته شد؛ اتصال در حال انجام است");
+            logEvent(I18n.t("درخواست اتصال دوم نادیده گرفته شد؛ اتصال در حال انجام است"));
             return START_STICKY;
         }
-        startForegroundNotification("در حال اتصال…");
+        startForegroundNotification(I18n.t("در حال اتصال…"));
         stopRequested = false;
         worker = new Thread(() -> connect(engine, link, name, scan, rescan, newKey, psiphonRegion),
                 "vpn-connect");
@@ -198,22 +198,22 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 String remembered = rememberedEngine;
                 order.addAll(ScanPlan.autoOrder(!link.isEmpty(), remembered, netKey));
                 if (!remembered.isEmpty() && remembered.equals(order.get(0))) {
-                    String hint = "آخرین اتصال موفق روی این شبکه ("
+                    String hint = I18n.t("آخرین اتصال موفق روی این شبکه (")
                             + ScanPlan.networkLabelFa(netKey) + "): "
-                            + labelOf(remembered) + "؛ اول با همان تلاش می‌شود";
+                            + labelOf(remembered) + I18n.t("؛ اول با همان تلاش می‌شود");
                     logEvent(hint);
                     setStatus(hint);
                 }
             } else {
                 order.add(engine);
             }
-            logEvent("شروع اتصال: موتور=" + engine + " اسکن=" + scan
-                    + " شبکه=" + ScanPlan.networkLabelFa(netKey)
-                    + (rescan ? " اسکن‌مجدد" : "") + (newKey ? " کلید‌جدید" : ""));
+            logEvent(I18n.t("شروع اتصال: موتور=") + engine + I18n.t(" اسکن=") + scan
+                    + I18n.t(" شبکه=") + ScanPlan.networkLabelFa(netKey)
+                    + (rescan ? I18n.t(" اسکن‌مجدد") : "") + (newKey ? I18n.t(" کلید‌جدید") : ""));
 
             Exception failure = null;
             for (String mode : order) {
-                if (stopRequested) throw new Exception("اتصال لغو شد");
+                if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
                 try {
                     startMode(mode, link, name, scan, rescan, "auto".equals(engine),
                             psiphonRegion,
@@ -222,17 +222,17 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                     break;
                 } catch (Exception e) {
                     Log.w(TAG, "mode " + mode + " failed: " + e.getMessage());
-                    logEvent("موتور " + labelOf(mode) + " ناموفق: " + e.getMessage());
+                    logEvent(I18n.t("موتور ") + labelOf(mode) + I18n.t(" ناموفق: ") + e.getMessage());
                     failure = e;
                     stopCoresOnly();
                     if (!"auto".equals(engine)) break;
                     // A shared generated-config error fails every chained
                     // engine identically; don't burn minutes retrying.
                     if (ScanPlan.isFatalConfigError(e.getMessage())) {
-                        logEvent("خطای کانفیگ مشترک؛ تلاش موتورهای بعدی متوقف شد");
+                        logEvent(I18n.t("خطای کانفیگ مشترک؛ تلاش موتورهای بعدی متوقف شد"));
                         break;
                     }
-                    setStatus("حالت " + labelOf(mode) + " جواب نداد؛ تلاش با موتور بعدی…");
+                    setStatus(I18n.t("حالت ") + labelOf(mode) + I18n.t(" جواب نداد؛ تلاش با موتور بعدی…"));
                 }
             }
             if (failure != null) throw failure;
@@ -243,7 +243,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             connectedSince = System.currentTimeMillis();
             running = true;
             connecting = false;
-            setStatus("محافظت شده");
+            setStatus(I18n.t("محافظت شده"));
             startForegroundNotification(engineLabel + " · " + connectedName);
             broadcast();
             new Thread(this::exitRefreshLoop, "exit-refresh").start();
@@ -254,7 +254,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             connecting = false;
             connectedSince = 0;
             lastError = t.getMessage() == null ? t.toString() : t.getMessage();
-            setStatus("اتصال ناموفق");
+            setStatus(I18n.t("اتصال ناموفق"));
             broadcast();
             stopForeground(true);
             stopSelf();
@@ -270,9 +270,9 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             case "masque": return "WARP · MASQUE";
             case "warp": return "WARP · WireGuard";
             case "aether": return "Aether · gool";
-            case "psiphon": return "سایفون";
-            case "psiphon-warp": return "سایفون روی وارپ";
-            case "warp-psiphon": return "وارپ روی سایفون";
+            case "psiphon": return I18n.t("سایفون");
+            case "psiphon-warp": return I18n.t("سایفون روی وارپ");
+            case "warp-psiphon": return I18n.t("وارپ روی سایفون");
             case "xray": return "Xray";
             default: return mode;
         }
@@ -288,8 +288,8 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         exitLoc = "";
         pingMs = -1;
         if ("xray".equals(mode)) {
-            if (link.isEmpty()) throw new Exception("اول یک کانفیگ Xray اضافه کن");
-            setStatus("در حال اتصال با Xray…");
+            if (link.isEmpty()) throw new Exception(I18n.t("اول یک کانفیگ Xray اضافه کن"));
+            setStatus(I18n.t("در حال اتصال با Xray…"));
             LinkParser.Parsed parsed = LinkParser.parse(link);
             String config = ConfigBuilder.buildVpnConfig(parsed.outbound);
             startTun(config, name.isEmpty() ? parsed.name : name);
@@ -297,7 +297,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             connectedName = name.isEmpty() ? parsed.name : name;
             endpoint = parsed.address + ":" + parsed.port;
             if (!verifyExit(ConfigBuilder.SOCKS_PORT, 20000) && strict) {
-                throw new Exception("خروجی Xray پاسخ نداد");
+                throw new Exception(I18n.t("خروجی Xray پاسخ نداد"));
             }
             return;
         }
@@ -346,10 +346,10 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         }
         if (mode.startsWith("psiphon") || "warp-psiphon".equals(mode)) {
             File psi = new File(getApplicationInfo().nativeLibraryDir, "libpsiphon.so");
-            logEvent("باینری سایفون: " + (psi.exists()
-                    ? "موجود (" + (psi.length() / 1048576) + " مگابایت)" : "پیدا نشد!"));
+            logEvent(I18n.t("باینری سایفون: ") + (psi.exists()
+                    ? I18n.t("موجود (") + (psi.length() / 1048576) + I18n.t(" مگابایت)") : I18n.t("پیدا نشد!")));
             if (!psi.exists()) {
-                throw new Exception("باینری سایفون داخل اپ پیدا نشد؛ اپ را حذف و دوباره نصب کن");
+                throw new Exception(I18n.t("باینری سایفون داخل اپ پیدا نشد؛ اپ را حذف و دوباره نصب کن"));
             }
         }
         // Provision the WARP key first, on its own, so a blocked registration
@@ -364,7 +364,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             ScanPlan.Stage peer = ScanPlan.peerStage(mode, rememberedEndpoint);
             if (peer != null) {
                 stages.add(0, peer);
-                logEvent("endpoint ذخیره‌شده‌ی این شبکه اول امتحان می‌شود: "
+                logEvent(I18n.t("endpoint ذخیره‌شده‌ی این شبکه اول امتحان می‌شود: ")
                         + rememberedEndpoint);
             }
         }
@@ -379,14 +379,14 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             // Chosen Psiphon country (US/CA/FR/SE/CH have fewer
             // servers) did not connect in bounded time: retry once
             // with auto region instead of hanging/failing outright.
-            String note = "کشور انتخابی سایفون (" + ScanPlan.regionLabelFa(psiphonRegion)
-                    + ") در دسترس نبود؛ تلاش دوباره با کشور خودکار…";
+            String note = I18n.t("کشور انتخابی سایفون (") + ScanPlan.regionLabelFa(psiphonRegion)
+                    + I18n.t(") در دسترس نبود؛ تلاش دوباره با کشور خودکار…");
             logEvent(note);
             setStatus(note);
             stageFailure = runStages(mode, modeFlags, stages, "",
                     aetherSocks, aetherHttp, probeHttpPort, socksPort, 0);
             if (stageFailure == null) {
-                logEvent("با کشور خودکار سایفون وصل شد");
+                logEvent(I18n.t("با کشور خودکار سایفون وصل شد"));
             }
         }
         if (stageFailure != null) {
@@ -409,18 +409,18 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         scanStageTotal = stages.size();
         Exception stageFailure = null;
         for (int i = 0; i < stages.size(); i++) {
-            if (stopRequested) throw new Exception("اتصال لغو شد");
+            if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
             ScanPlan.Stage stage = stages.get(i);
             scanStageIndex = i + 1;
             scanStageLabel = stage.labelFa;
             scanStartedAt = System.currentTimeMillis();
             endpointsSeen = 0;
-            setStatus("مرحله‌ی " + (i + 1) + " از " + stages.size() + " — "
+            setStatus(I18n.t("مرحله‌ی ") + (i + 1) + I18n.t(" از ") + stages.size() + " — "
                     + stage.labelFa);
-            logEvent(labelOf(mode) + " — مرحله‌ی " + (i + 1) + "/" + stages.size()
+            logEvent(labelOf(mode) + I18n.t(" — مرحله‌ی ") + (i + 1) + "/" + stages.size()
                     + ": " + stage.labelFa
                     + (region != null && !region.isEmpty()
-                       ? " (کشور سایفون: " + ScanPlan.regionLabelFa(region) + ")"
+                       ? I18n.t(" (کشور سایفون: ") + ScanPlan.regionLabelFa(region) + ")"
                        : ""));
             long timeout = timeoutCapMs > 0
                     ? Math.min(stage.timeoutMs, timeoutCapMs) : stage.timeoutMs;
@@ -436,7 +436,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 stopAetherOnly();
                 if (stopRequested) throw e;
                 if (i + 1 < stages.size()) {
-                    setStatus("این مرحله جواب نداد؛ تلاش با روش بعدی…");
+                    setStatus(I18n.t("این مرحله جواب نداد؛ تلاش با روش بعدی…"));
                 }
             }
         }
@@ -450,18 +450,18 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         long validatedAt = 0;
         boolean probedAfterValidation = false;
         while (System.currentTimeMillis() < deadline) {
-            if (stopRequested) throw new Exception("اتصال لغو شد");
+            if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
             if (!aetherAlive()) {
-                throw new Exception("هسته‌ی Aether متوقف شد (کد خروج "
+                throw new Exception(I18n.t("هسته‌ی Aether متوقف شد (کد خروج ")
                         + coreExitCode + "): " + lastLogLine);
             }
             if (zeroCandidateScan && !coreValidated && !socksReady) {
-                throw new Exception("اسکن بدون هیچ endpoint سالمی تمام شد");
+                throw new Exception(I18n.t("اسکن بدون هیچ endpoint سالمی تمام شد"));
             }
             boolean validated = "aether".equals(mode) ? innerValidated : coreValidated;
             if (validated && validatedAt == 0) {
                 validatedAt = System.currentTimeMillis();
-                logEvent("هسته عبور واقعی ترافیک را تأیید کرد؛ بررسی خروجی…");
+                logEvent(I18n.t("هسته عبور واقعی ترافیک را تأیید کرد؛ بررسی خروجی…"));
             }
             // v2.8: only probe once the core says the data plane is up
             // (or its SOCKS listener is open). Probing earlier just
@@ -477,18 +477,18 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 if (t != null && !"warp-off".equals(t.verification)) {
                     if (!t.ip.isEmpty()) { exitIp = t.ip; exitLoc = t.loc; }
                     pingMs = t.pingMs;
-                    logEvent("خروجی تأیید شد (" + t.verification + ")"
+                    logEvent(I18n.t("خروجی تأیید شد (") + t.verification + ")"
                             + (t.ip.isEmpty() ? "" : " IP=" + t.ip + " " + t.loc));
                     return;
                 }
                 if (t != null) {
                     // warp=off on a WARP mode: traffic is leaking direct.
-                    logEvent("خروجی warp=off بود؛ این مسیر رد شد");
-                    throw new Exception("خروجی این مسیر از WARP رد نشد (warp=off)");
+                    logEvent(I18n.t("خروجی warp=off بود؛ این مسیر رد شد"));
+                    throw new Exception(I18n.t("خروجی این مسیر از WARP رد نشد (warp=off)"));
                 }
                 if (validatedAt > 0 && probedAfterValidation
                         && System.currentTimeMillis() - validatedAt > 6000) {
-                    logEvent("بررسی مستقل خروجی پاسخ نداد؛ تأیید خود هسته پذیرفته شد");
+                    logEvent(I18n.t("بررسی مستقل خروجی پاسخ نداد؛ تأیید خود هسته پذیرفته شد"));
                     pingMs = -1;
                     return;
                 }
@@ -496,9 +496,9 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             Thread.sleep(validated || socksReady ? 700 : 1200);
         }
         throw new Exception(("psiphon".equals(mode)
-                ? "تونل سایفون در این مرحله برقرار نشد ("
-                : "در این مرحله endpoint سالمی پیدا نشد (")
-                + (timeoutMs / 1000) + " ثانیه اسکن شد)");
+                ? I18n.t("تونل سایفون در این مرحله برقرار نشد (")
+                : I18n.t("در این مرحله endpoint سالمی پیدا نشد ("))
+                + (timeoutMs / 1000) + I18n.t(" ثانیه اسکن شد)"));
     }
 
     private static int freePort() {
@@ -518,8 +518,8 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     private void ensureIdentity(String mode) {
         File identity = new File(aetherDir(), ScanPlan.identityFile(mode));
         if (identity.exists() && identity.length() > 0) return;
-        scanStageLabel = "ساخت کلید و ثبت دستگاه WARP";
-        setStatus("ساخت کلید و ثبت دستگاه WARP…");
+        scanStageLabel = I18n.t("ساخت کلید و ثبت دستگاه WARP");
+        setStatus(I18n.t("ساخت کلید و ثبت دستگاه WARP…"));
         // Attempt 1: normal registration with fragmentation.
         // Attempt 2: bypass possibly-poisoned DNS for the registration API
         //   by dialling a known Cloudflare API address directly while
@@ -545,9 +545,9 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                     cmd.add("--api-host");
                     cmd.add("api.devices.cloudflare.com");
                 }
-                logEvent("ثبت کلید WARP، تلاش " + attempt
-                        + ("warp-psiphon".equals(mode) ? " از مسیر سایفون"
-                           : attempt == 2 ? " با آدرس مستقیم API" : ""));
+                logEvent(I18n.t("ثبت کلید WARP، تلاش ") + attempt
+                        + ("warp-psiphon".equals(mode) ? I18n.t(" از مسیر سایفون")
+                           : attempt == 2 ? I18n.t(" با آدرس مستقیم API") : ""));
                 cmd.add("--config");
                 cmd.add(new File(aetherDir(), "aether.toml").getAbsolutePath());
                 ProcessBuilder pb = new ProcessBuilder(cmd);
@@ -565,7 +565,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 } else if (proc.exitValue() == 0
                         || (identity.exists() && identity.length() > 0)) {
                     Log.i(TAG, "WARP identity ready for " + mode);
-                    logEvent("کلید WARP آماده شد (" + labelOf(mode) + ")");
+                    logEvent(I18n.t("کلید WARP آماده شد (") + labelOf(mode) + ")");
                     return;
                 } else {
                     Log.w(TAG, "identity registration exit " + proc.exitValue()
@@ -584,7 +584,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     private List<String> aetherCommand() throws Exception {
         String nativeDir = getApplicationInfo().nativeLibraryDir;
         File bin = new File(nativeDir, "libaether.so");
-        if (!bin.exists()) throw new Exception("هسته‌ی Aether در اپ پیدا نشد");
+        if (!bin.exists()) throw new Exception(I18n.t("هسته‌ی Aether در اپ پیدا نشد"));
         if (!bin.canExecute()) {
             // extractNativeLibs=true normally keeps the exec bit; restore it
             // defensively so a stripped bit never masquerades as "no endpoint".
@@ -699,7 +699,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             cmd.add(psiphonRegion);
         }
         cmd.addAll(stageArgs);
-        logEvent("اجرای هسته: " + String.join(" ", cmd.subList(1, cmd.size())));
+        logEvent(I18n.t("اجرای هسته: ") + String.join(" ", cmd.subList(1, cmd.size())));
         cmd.add("--stats");
         cmd.add("--stats-secs");
         cmd.add("30");
@@ -770,7 +770,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                     String progress = ScanPlan.progressFa(line);
                     if (progress != null) {
                         setStatus(progress + (scanStageTotal > 0
-                                ? " (مرحله‌ی " + scanStageIndex + " از "
+                                ? I18n.t(" (مرحله‌ی ") + scanStageIndex + I18n.t(" از ")
                                 + scanStageTotal + ")" : ""));
                     } else {
                         broadcast();
@@ -781,7 +781,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         }
         try {
             coreExitCode = proc.exitValue();
-            logEvent("هسته‌ی Aether با کد " + coreExitCode + " متوقف شد");
+            logEvent(I18n.t("هسته‌ی Aether با کد ") + coreExitCode + I18n.t(" متوقف شد"));
         } catch (Exception ignored) {
         }
     }
@@ -815,7 +815,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         } catch (Exception ignored) {
         }
         tunInterface = builder.establish();
-        if (tunInterface == null) throw new Exception("ساخت رابط VPN انجام نشد");
+        if (tunInterface == null) throw new Exception(I18n.t("ساخت رابط VPN انجام نشد"));
         int tunFd = tunInterface.detachFd();
         tunInterface = null;
         controller = Libv2ray.newCoreController(this);
@@ -855,7 +855,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         connecting = false;
         connectedName = "";
         connectedSince = 0;
-        setStatus("قطع است");
+        setStatus(I18n.t("قطع است"));
         broadcast();
         stopForeground(true);
     }
@@ -909,7 +909,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
                 .setContentIntent(openPi)
                 .setOngoing(true)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع اتصال", stopPi)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, I18n.t("قطع اتصال"), stopPi)
                 .build();
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIF_ID, notif,

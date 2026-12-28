@@ -109,6 +109,26 @@ public class MainActivity extends Activity {
         return getSharedPreferences("hamid_vpn_pro", MODE_PRIVATE);
     }
 
+    // v2.9: Persian (default, RTL) or English (LTR). I18n.EN is set in
+    // App.onCreate from the "lang" preference before any view exists.
+    static int dir() {
+        return I18n.EN ? View.LAYOUT_DIRECTION_LTR : dir();
+    }
+
+    static int textDir() {
+        return I18n.EN ? View.TEXT_DIRECTION_LTR : View.TEXT_DIRECTION_RTL;
+    }
+
+    /** Forward chevron: points to the end side in the current direction. */
+    static int chevFwd() {
+        return I18n.EN ? IconView.CHEV_R : chevFwd();
+    }
+
+    /** Back chevron: points to the start side in the current direction. */
+    static int chevBack() {
+        return I18n.EN ? chevFwd() : IconView.CHEV_R;
+    }
+
     private String engine() {
         return prefs().getString("engine", "auto");
     }
@@ -126,28 +146,30 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        // Persian RTL by design; force fa locale so START resolves right
-        // on LTR-locale phones too (v2.3 "icons moved left" bug).
-        Locale fa = new Locale("fa");
-        Locale.setDefault(fa);
+        // Language: Persian RTL by default; English LTR when selected
+        // in advanced settings (v2.9). Force the locale so START
+        // resolves correctly on any phone locale (v2.3 bug).
+        I18n.EN = "en".equals(prefs().getString("lang", "fa"));
+        Locale loc = new Locale(I18n.EN ? "en" : "fa");
+        Locale.setDefault(loc);
         android.content.res.Configuration cfg =
                 new android.content.res.Configuration(getResources().getConfiguration());
-        cfg.setLocale(fa);
-        cfg.setLayoutDirection(fa);
+        cfg.setLocale(loc);
+        cfg.setLayoutDirection(loc);
         getResources().updateConfiguration(cfg, getResources().getDisplayMetrics());
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         profiles = Store.load(this);
 
         FrameLayout root = new FrameLayout(this);
-        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        root.setLayoutDirection(dir());
         root.setBackgroundColor(BG);
         root.addView(new BgView(this), match());
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        column.setLayoutDirection(dir());
         content = new FrameLayout(this);
-        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content.setLayoutDirection(dir());
         column.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         navBar = buildNav();
@@ -181,13 +203,13 @@ public class MainActivity extends Activity {
 
     private TextView tv(String text, float size, int color, boolean bold) {
         TextView t = new TextView(this);
-        t.setText(text);
+        t.setText(I18n.t(text));
         t.setTextSize(size);
         t.setTextColor(color);
         t.setTypeface(bold ? Typeface.create("sans-serif-medium", Typeface.BOLD)
                 : Typeface.create("sans-serif", Typeface.NORMAL));
-        t.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        t.setTextDirection(View.TEXT_DIRECTION_RTL);
+        t.setLayoutDirection(dir());
+        t.setTextDirection(textDir());
         t.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         return t;
     }
@@ -231,7 +253,7 @@ public class MainActivity extends Activity {
     private LinearLayout row() {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        r.setLayoutDirection(dir());
         r.setGravity(Gravity.CENTER_VERTICAL);
         return r;
     }
@@ -239,7 +261,7 @@ public class MainActivity extends Activity {
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        c.setLayoutDirection(dir());
         c.setBackground(glassBg(CARD, 26, BORDER));
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -307,14 +329,14 @@ public class MainActivity extends Activity {
         ScrollView s = new ScrollView(this);
         s.setFillViewport(true);
         inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        inner.setLayoutDirection(dir());
         inner.setPadding(0, 0, 0, dp(16));
         s.addView(inner);
         return s;
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, I18n.t(s), Toast.LENGTH_LONG).show();
     }
 
     private TextView copyright() {
@@ -325,13 +347,53 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    static final String TELEGRAM_URL = "https://t.me/hexprovpn";
+    static final String GITHUB_URL =
+            "https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN";
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse(url)));
+        } catch (Exception e) {
+            toast(url);
+        }
+    }
+
+    /** Telegram channel + GitHub links (v2.9), centered pill row. */
+    private LinearLayout linksRow() {
+        LinearLayout row = row();
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(dp(16), dp(8), dp(16), dp(2));
+        row.addView(linkPill(I18n.EN ? "Telegram channel" : "کانال تلگرام",
+                TELEGRAM_URL));
+        View sp = new View(this);
+        row.addView(sp, new LinearLayout.LayoutParams(dp(10), 1));
+        row.addView(linkPill("GitHub", GITHUB_URL));
+        return row;
+    }
+
+    private LinearLayout linkPill(String text, final String url) {
+        LinearLayout pill = row();
+        pill.setGravity(Gravity.CENTER);
+        pill.setBackground(glassBg(CARD, 999, BORDER));
+        pill.setPadding(dp(14), dp(8), dp(14), dp(8));
+        IconView iv = new IconView(this, IconView.GLOBE, VIOLET);
+        pill.addView(iv, new LinearLayout.LayoutParams(dp(15), dp(15)));
+        TextView label = tv(text, 12, VIOLET, true);
+        label.setPadding(dp(6), 0, dp(6), 0);
+        pill.addView(label);
+        pill.setOnClickListener(v -> openUrl(url));
+        return pill;
+    }
+
     /** Page header: big title + subtitle at start, art/action at end. */
     private LinearLayout pageHeader(String title, String subtitle, View endView) {
         LinearLayout head = row();
         head.setPadding(dp(20), dp(20), dp(20), dp(12));
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
-        texts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        texts.setLayoutDirection(dir());
         texts.addView(tv(title, 27, TXT, true));
         if (subtitle != null) {
             TextView sub = tv(subtitle, 13, MUTED, false);
@@ -367,7 +429,7 @@ public class MainActivity extends Activity {
                 IconView.GUIDE, IconView.PROFILE, IconView.LOG};
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        nav.setLayoutDirection(dir());
         nav.setBackground(glassBg(Color.parseColor("#E61B1530"), 28, BORDER));
         nav.setPadding(dp(6), dp(6), dp(6), dp(6));
         nav.setElevation(dp(12));
@@ -375,7 +437,7 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
-            item.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            item.setLayoutDirection(dir());
             item.setGravity(Gravity.CENTER);
             View glowLine = new View(this);
             LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(30), dp(3));
@@ -383,11 +445,24 @@ public class MainActivity extends Activity {
             glp.setMargins(0, 0, 0, dp(3));
             item.addView(glowLine, glp);
             IconView icon = new IconView(this, icons[i], FAINT);
-            item.addView(icon, new LinearLayout.LayoutParams(dp(23), dp(23)));
+            LinearLayout.LayoutParams iconLp =
+                    new LinearLayout.LayoutParams(dp(23), dp(23));
+            iconLp.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(icon, iconLp);
+            // v2.9 centering fix: label spans the full item width with
+            // centered text/alignment and no side padding, so it sits
+            // exactly under the icon in both RTL and LTR (wrap-content
+            // + start-aligned RTL text rendered slightly right-shifted).
             TextView label = tv(labels[i], 10, FAINT, false);
             label.setGravity(Gravity.CENTER);
+            label.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+            label.setIncludeFontPadding(false);
             label.setPadding(0, dp(2), 0, dp(2));
-            item.addView(label);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            labelLp.gravity = Gravity.CENTER_HORIZONTAL;
+            item.addView(label, labelLp);
             item.setPadding(0, dp(4), 0, dp(4));
             item.setTag(new Object[]{icon, label, icons[i], glowLine});
             item.setOnClickListener(v -> {
@@ -460,12 +535,12 @@ public class MainActivity extends Activity {
 
         // Hero: mountain backdrop, app bar, hex power button, status.
         FrameLayout hero = new FrameLayout(this);
-        hero.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        hero.setLayoutDirection(dir());
         heroView = new UiViews.HeroView(this);
         hero.addView(heroView, match());
         LinearLayout heroCol = new LinearLayout(this);
         heroCol.setOrientation(LinearLayout.VERTICAL);
-        heroCol.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        heroCol.setLayoutDirection(dir());
 
         LinearLayout head = row();
         head.setPadding(dp(20), dp(18), dp(20), dp(4));
@@ -521,7 +596,7 @@ public class MainActivity extends Activity {
         serverRow.addView(flagView, new LinearLayout.LayoutParams(dp(50), dp(50)));
         LinearLayout serverTexts = new LinearLayout(this);
         serverTexts.setOrientation(LinearLayout.VERTICAL);
-        serverTexts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        serverTexts.setLayoutDirection(dir());
         serverTexts.setPadding(0, 0, dp(14), 0);
         serverTexts.addView(tv("سرور خروجی", 12, MUTED, false));
         countryTv = tv("انتخاب خودکار", 18, TXT, true);
@@ -535,7 +610,7 @@ public class MainActivity extends Activity {
         pingTv = tv("— ms", 15, VIOLET, true);
         pingTv.setTextDirection(View.TEXT_DIRECTION_LTR);
         serverRow.addView(pingTv);
-        IconView chev = new IconView(this, IconView.CHEV_L, FAINT);
+        IconView chev = new IconView(this, chevFwd(), FAINT);
         LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(dp(18), dp(18));
         chLp.setMargins(0, 0, dp(6), 0);
         serverRow.addView(chev, chLp);
@@ -575,14 +650,14 @@ public class MainActivity extends Activity {
         bannerBox.addView(boltTile, new LinearLayout.LayoutParams(dp(46), dp(46)));
         LinearLayout bannerTexts = new LinearLayout(this);
         bannerTexts.setOrientation(LinearLayout.VERTICAL);
-        bannerTexts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        bannerTexts.setLayoutDirection(dir());
         bannerTexts.setPadding(0, 0, dp(14), 0);
         bannerTexts.addView(tv("کمترین پینگ", 16, TXT, true));
         bannerSubTv = tv("اسکن دوباره و انتخاب سریع‌ترین مسیر", 12, MUTED, false);
         bannerTexts.addView(bannerSubTv);
         bannerBox.addView(bannerTexts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bannerBox.addView(new IconView(this, IconView.CHEV_L, FAINT),
+        bannerBox.addView(new IconView(this, chevFwd(), FAINT),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
         bannerBox.setOnClickListener(v -> lowestPing());
         page.addView(bannerBox);
@@ -667,13 +742,14 @@ public class MainActivity extends Activity {
         TextView speedLabel = tv("تست سرعت مسیر فعلی", 13, MUTED, false);
         speedLabel.setPadding(0, 0, dp(8), 0);
         speedRow.addView(speedLabel);
-        IconView speedChev = new IconView(this, IconView.CHEV_L, FAINT);
+        IconView speedChev = new IconView(this, chevFwd(), FAINT);
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(dp(16), dp(16));
         scLp.setMargins(0, 0, dp(4), 0);
         speedRow.addView(speedChev, scLp);
         speedRow.setOnClickListener(v -> showTab(2));
         page.addView(speedRow);
 
+        page.addView(linksRow());
         page.addView(copyright());
         return scroll(page);
     }
@@ -681,7 +757,7 @@ public class MainActivity extends Activity {
     private LinearLayout trafficCell(boolean download) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        cell.setLayoutDirection(dir());
         int color = download ? TEAL : VIOLET;
         LinearLayout labelRow = row();
         IconView arrow = new IconView(this,
@@ -748,8 +824,8 @@ public class MainActivity extends Activity {
                 / VpnEngineService.scanStageTotal : -1f;
         powerView.setState(state, prog);
         brandVpnTv.setTextColor(accent);
-        statusPillTv.setText(running ? "محافظت شده"
-                : connecting ? "در حال اتصال" : "قطع است");
+        statusPillTv.setText(running ? I18n.t("محافظت شده")
+                : connecting ? I18n.t("در حال اتصال") : I18n.t("قطع است"));
         statusPillTv.setTextColor(accent);
         pillIcon.setIcon(running ? IconView.SHIELD
                 : connecting ? IconView.SCAN : IconView.SHIELD, accent);
@@ -760,25 +836,25 @@ public class MainActivity extends Activity {
         long elapsed = running && VpnEngineService.connectedSince > 0
                 ? (System.currentTimeMillis() - VpnEngineService.connectedSince) / 1000 : 0;
         if (running) {
-            statusTv.setText("اتصال امن برقرار است");
+            statusTv.setText(I18n.t("اتصال امن برقرار است"));
             subtitleTv.setText(faClock(elapsed));
             subtitleTv.setTextColor(TEAL);
             subtitleTv.setTextSize(17);
         } else if (connecting) {
-            statusTv.setText("در حال اتصال…");
+            statusTv.setText(I18n.t("در حال اتصال…"));
             String stage = VpnEngineService.scanStageLabel;
             subtitleTv.setText(stage == null || stage.isEmpty()
-                    ? VpnEngineService.statusText : stage);
+                    ? I18n.t(VpnEngineService.statusText) : I18n.t(stage));
             subtitleTv.setTextColor(MUTED);
             subtitleTv.setTextSize(13);
         } else if (!VpnEngineService.lastError.isEmpty()) {
-            statusTv.setText("اتصال برقرار نشد");
-            subtitleTv.setText("جزئیات خطا و تلاش دوباره پایین صفحه است");
+            statusTv.setText(I18n.t("اتصال برقرار نشد"));
+            subtitleTv.setText(I18n.t("جزئیات خطا و تلاش دوباره پایین صفحه است"));
             subtitleTv.setTextColor(MUTED);
             subtitleTv.setTextSize(13);
         } else {
-            statusTv.setText("آماده برای اتصال");
-            subtitleTv.setText("برای اتصال، دکمهٔ بالا را لمس کن");
+            statusTv.setText(I18n.t("آماده برای اتصال"));
+            subtitleTv.setText(I18n.t("برای اتصال، دکمهٔ بالا را لمس کن"));
             subtitleTv.setTextColor(MUTED);
             subtitleTv.setTextSize(13);
         }
@@ -793,22 +869,22 @@ public class MainActivity extends Activity {
             int level = ping < 0 ? 0 : ping < 150 ? 4 : ping < 350 ? 3
                     : ping < 700 ? 2 : 1;
             signalView.set(level, accent);
-            engineTv.setText(VpnEngineService.engineLabel);
+            engineTv.setText(I18n.t(VpnEngineService.engineLabel));
         } else {
             flagView.setCode("");
-            countryTv.setText(connecting ? "در حال جست‌وجو…"
-                    : "xray".equals(engine()) ? selectedLabel() : "انتخاب خودکار");
+            countryTv.setText(connecting ? I18n.t("در حال جست‌وجو…")
+                    : "xray".equals(engine()) ? selectedLabel() : I18n.t("انتخاب خودکار"));
             ipTv.setText("—");
             pingTv.setText("— ms");
             signalView.set(0, accent);
-            engineTv.setText(engineLabelOf(engine()));
+            engineTv.setText(I18n.t(engineLabelOf(engine())));
         }
         pingTv.setTextColor(accent);
         bannerIcon.setIcon(IconView.BOLT, accent);
         bannerSubTv.setText(!running && !connecting
                 && !VpnEngineService.lastError.isEmpty()
-                ? "برای تلاش دوباره با اسکن کامل بزن"
-                : "اسکن دوباره و انتخاب سریع‌ترین مسیر");
+                ? I18n.t("برای تلاش دوباره با اسکن کامل بزن")
+                : I18n.t("اسکن دوباره و انتخاب سریع‌ترین مسیر"));
 
         if (connecting) {
             stageCard.setVisibility(View.VISIBLE);
@@ -816,14 +892,14 @@ public class MainActivity extends Activity {
             errorCard.setVisibility(View.GONE);
             String stage = VpnEngineService.scanStageLabel;
             stageTitleTv.setText((stage == null || stage.isEmpty()
-                    ? VpnEngineService.statusText : stage)
+                    ? I18n.t(VpnEngineService.statusText) : I18n.t(stage))
                     + (VpnEngineService.scanStageTotal > 0
-                    ? " · مرحلهٔ " + faNum(VpnEngineService.scanStageIndex)
-                    + " از " + faNum(VpnEngineService.scanStageTotal) : ""));
+                    ? I18n.t(" · مرحلهٔ ") + faNum(VpnEngineService.scanStageIndex)
+                    + I18n.t(" از ") + faNum(VpnEngineService.scanStageTotal) : ""));
             long sec = VpnEngineService.scanStartedAt > 0
                     ? (System.currentTimeMillis()
                     - VpnEngineService.scanStartedAt) / 1000 : 0;
-            stageSecTv.setText(faNum(sec) + " ثانیه");
+            stageSecTv.setText(faNum(sec) + I18n.t(" ثانیه"));
             stageBar.setFrac(prog >= 0 ? prog : 0.15f);
         } else if (!running && !VpnEngineService.lastError.isEmpty()) {
             stageCard.setVisibility(View.GONE);
@@ -951,7 +1027,7 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(52), dp(52)));
         LinearLayout autoTexts = new LinearLayout(this);
         autoTexts.setOrientation(LinearLayout.VERTICAL);
-        autoTexts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        autoTexts.setLayoutDirection(dir());
         autoTexts.setPadding(0, 0, dp(14), 0);
         autoTexts.addView(tv("انتخاب خودکار", 17, TXT, true));
         TextView autoSub = tv("بهترین مسیر در دسترس را پیدا می‌کند.", 12, MUTED, false);
@@ -1031,7 +1107,7 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(50), dp(50)));
         LinearLayout advTexts = new LinearLayout(this);
         advTexts.setOrientation(LinearLayout.VERTICAL);
-        advTexts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        advTexts.setLayoutDirection(dir());
         advTexts.setPadding(0, 0, dp(14), 0);
         advTexts.addView(tv("تنظیمات پیشرفته", 16, TXT, true));
         TextView advSub = tv("حالت اسکن، کشور خروجی و کلید وارپ", 12, MUTED, false);
@@ -1039,7 +1115,7 @@ public class MainActivity extends Activity {
         advTexts.addView(advSub);
         adv.addView(advTexts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        adv.addView(new IconView(this, IconView.CHEV_L, FAINT),
+        adv.addView(new IconView(this, chevFwd(), FAINT),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
         adv.setOnClickListener(v -> {
             advancedOpen = true;
@@ -1053,7 +1129,7 @@ public class MainActivity extends Activity {
 
     private View advancedTab() {
         LinearLayout page = new LinearLayout(this);
-        FrameLayout back = circleBtn(IconView.CHEV_R, VIOLET);
+        FrameLayout back = circleBtn(chevBack(), VIOLET);
         back.setOnClickListener(v -> {
             advancedOpen = false;
             showTab(1);
@@ -1175,6 +1251,45 @@ public class MainActivity extends Activity {
         }
         page.addView(regionCard);
 
+        // Language selector (v2.9): Persian default, English optional.
+        LinearLayout langLabel = row();
+        langLabel.setPadding(dp(20), dp(14), dp(20), dp(6));
+        IconView globe = new IconView(this, IconView.GLOBE, VIOLET);
+        langLabel.addView(globe, new LinearLayout.LayoutParams(dp(20), dp(20)));
+        TextView langTitle = tv(I18n.EN ? "Language" : "زبان برنامه",
+                15, TXT, true);
+        langTitle.setPadding(0, 0, dp(8), 0);
+        langLabel.addView(langTitle);
+        page.addView(langLabel);
+        LinearLayout langGroup = card();
+        langGroup.setPadding(dp(10), dp(6), dp(10), dp(6));
+        String[][] langs = {{"fa", "فارسی"}, {"en", "English"}};
+        for (String[] lg : langs) {
+            boolean selected = lg[0].equals(prefs().getString("lang", "fa"));
+            LinearLayout cell = row();
+            cell.setPadding(dp(12), dp(15), dp(12), dp(15));
+            if (selected) {
+                GradientDrawable sel = new GradientDrawable();
+                sel.setColor(Color.parseColor("#2A1E52"));
+                sel.setCornerRadius(dp(18));
+                cell.setBackground(sel);
+            }
+            cell.addView(new UiViews.RadioView(this, selected),
+                    new LinearLayout.LayoutParams(dp(28), dp(28)));
+            TextView name = tv(lg[1], 15, selected ? VIOLET : TXT, true);
+            name.setPadding(0, 0, dp(14), 0);
+            cell.addView(name, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            cell.setOnClickListener(v -> {
+                if (lg[0].equals(prefs().getString("lang", "fa"))) return;
+                prefs().edit().putString("lang", lg[0]).apply();
+                I18n.EN = "en".equals(lg[0]);
+                recreate();
+            });
+            langGroup.addView(cell);
+        }
+        page.addView(langGroup);
+
         LinearLayout rescan = primaryButton("اسکن دوباره و اتصال", IconView.SCAN);
         rescan.setOnClickListener(v -> startConnect(engine(), true, false));
         page.addView(rescan);
@@ -1189,7 +1304,7 @@ public class MainActivity extends Activity {
         logName.setPadding(0, 0, dp(14), 0);
         logRow.addView(logName, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        logRow.addView(new IconView(this, IconView.CHEV_L, FAINT),
+        logRow.addView(new IconView(this, chevFwd(), FAINT),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
         logRow.setOnClickListener(v -> showTab(5));
         actions.addView(logRow);
@@ -1207,7 +1322,7 @@ public class MainActivity extends Activity {
         keyName.setPadding(0, 0, dp(14), 0);
         keyRow.addView(keyName, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        keyRow.addView(new IconView(this, IconView.CHEV_L, FAINT),
+        keyRow.addView(new IconView(this, chevFwd(), FAINT),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
         keyRow.setOnClickListener(v -> newKeyDialog());
         actions.addView(keyRow);
@@ -1222,6 +1337,7 @@ public class MainActivity extends Activity {
         noteTv.setPadding(0, 0, dp(7), 0);
         note.addView(noteTv);
         page.addView(note);
+        page.addView(linksRow());
         page.addView(copyright());
         return scroll(page);
     }
@@ -1252,12 +1368,12 @@ public class MainActivity extends Activity {
         page.addView(pageHeader("تست سرعت", "کیفیت اتصال در مسیر فعلی", pill));
 
         FrameLayout gaugeBox = new FrameLayout(this);
-        gaugeBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        gaugeBox.setLayoutDirection(dir());
         gaugeView = new UiViews.GaugeView(this);
         gaugeBox.addView(gaugeView, match());
         LinearLayout gaugeCenter = new LinearLayout(this);
         gaugeCenter.setOrientation(LinearLayout.VERTICAL);
-        gaugeCenter.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        gaugeCenter.setLayoutDirection(dir());
         gaugeCenter.setGravity(Gravity.CENTER);
         LinearLayout gaugeLabelRow = row();
         gaugeLabelRow.setGravity(Gravity.CENTER);
@@ -1304,11 +1420,11 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(50), dp(50)));
         LinearLayout routeTexts = new LinearLayout(this);
         routeTexts.setOrientation(LinearLayout.VERTICAL);
-        routeTexts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        routeTexts.setLayoutDirection(dir());
         routeTexts.setPadding(0, 0, dp(14), 0);
         routeTexts.addView(tv("مسیر تست", 12, MUTED, false));
         routeTexts.addView(tv(VpnEngineService.running
-                ? "VPN · " + VpnEngineService.engineLabel
+                ? "VPN · " + I18n.t(VpnEngineService.engineLabel)
                 : "اینترنت مستقیم", 16, TXT, true));
         routeRow.addView(routeTexts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1356,7 +1472,7 @@ public class MainActivity extends Activity {
                               int color, String unit) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL);
-        cell.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        cell.setLayoutDirection(dir());
         cell.setGravity(Gravity.CENTER_HORIZONTAL);
         LinearLayout labelRow = row();
         labelRow.setGravity(Gravity.CENTER);
@@ -1383,9 +1499,9 @@ public class MainActivity extends Activity {
     private void runSpeedTest() {
         speedRunning = true;
         speedDone = false;
-        if (speedPillTv != null) speedPillTv.setText("در حال تست");
-        if (speedBtnLabel != null) speedBtnLabel.setText("در حال تست…");
-        if (gaugeLabelTv != null) gaugeLabelTv.setText("دانلود");
+        if (speedPillTv != null) speedPillTv.setText(I18n.t("در حال تست"));
+        if (speedBtnLabel != null) speedBtnLabel.setText(I18n.t("در حال تست…"));
+        if (gaugeLabelTv != null) gaugeLabelTv.setText(I18n.t("دانلود"));
         int socks = VpnEngineService.running ? ConfigBuilder.SOCKS_PORT : 0;
         new Thread(() -> {
             try {
@@ -1415,7 +1531,7 @@ public class MainActivity extends Activity {
                     if (statDownTv != null) {
                         statDownTv.setText(faNum(Math.round(down * 10) / 10.0));
                     }
-                    if (gaugeLabelTv != null) gaugeLabelTv.setText("آپلود");
+                    if (gaugeLabelTv != null) gaugeLabelTv.setText(I18n.t("آپلود"));
                 });
                 double up = NetUtil.uploadMbps(socks, mbps ->
                         runOnUiThread(() -> {
@@ -1433,7 +1549,7 @@ public class MainActivity extends Activity {
                     if (statUpTv != null) {
                         statUpTv.setText(faNum(Math.round(up * 10) / 10.0));
                     }
-                    if (gaugeLabelTv != null) gaugeLabelTv.setText("دانلود");
+                    if (gaugeLabelTv != null) gaugeLabelTv.setText(I18n.t("دانلود"));
                     if (gaugeView != null) gaugeView.setValue(down);
                     if (gaugeValueTv != null) {
                         gaugeValueTv.setText(faNum(Math.round(down * 10) / 10.0));
@@ -1441,18 +1557,18 @@ public class MainActivity extends Activity {
                 });
                 speedDone = true;
             } catch (Exception e) {
-                runOnUiThread(() -> toast("تست سرعت ناموفق: " + e.getMessage()));
+                runOnUiThread(() -> toast(I18n.t("تست سرعت ناموفق: ") + e.getMessage()));
             } finally {
                 speedRunning = false;
                 runOnUiThread(() -> {
                     if (speedPillTv != null) {
-                        speedPillTv.setText(speedDone ? "تکمیل شد" : "آماده برای تست");
+                        speedPillTv.setText(speedDone ? I18n.t("تکمیل شد") : I18n.t("آماده برای تست"));
                     }
                     if (speedBtnLabel != null) {
-                        speedBtnLabel.setText(speedDone ? "تست دوباره" : "شروع تست سرعت");
+                        speedBtnLabel.setText(speedDone ? I18n.t("تست دوباره") : I18n.t("شروع تست سرعت"));
                     }
                     if (speedNoteTv != null && speedDone) {
-                        speedNoteTv.setText("آخرین تست، همین حالا");
+                        speedNoteTv.setText(I18n.t("آخرین تست، همین حالا"));
                     }
                 });
             }
@@ -1470,7 +1586,7 @@ public class MainActivity extends Activity {
         // Quick start gradient card with numbered steps.
         LinearLayout quick = new LinearLayout(this);
         quick.setOrientation(LinearLayout.VERTICAL);
-        quick.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        quick.setLayoutDirection(dir());
         GradientDrawable quickBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Color.parseColor("#3D2A75"), Color.parseColor("#1E1738")});
@@ -1520,25 +1636,25 @@ public class MainActivity extends Activity {
         page.addView(faqLabel);
 
         String[][] faqs = {
-                {"تفاوت موتورهای اتصال چیست؟", String.valueOf(IconView.ENGINE),
-                        "سایفون (بدون کلید وارپ)، سایفون روی وارپ (PoW)، وارپ روی سایفون "
-                                + "(ثبت و اسکن از مسیر سایفون)، MASQUE روی HTTP/3 و HTTP/2، "
-                                + "WARP روی WireGuard، Aether gool و Xray با کانفیگ خودت. "
-                                + "حالت خودکار به‌ترتیب مسیرها را امتحان می‌کند و هرکدام واقعاً جواب داد همان وصل می‌شود."},
-                {"اگر اتصال برقرار نشد چه کار کنم؟", String.valueOf(IconView.WIFI),
-                        "اول بین وای‌فای و اینترنت همراه جابه‌جا شو. اگر باز هم وصل "
-                                + "نشد، از بخش لاگ «تشخیص خودکار» را اجرا کن. اتصال چندمرحله‌ای است: "
-                                + "اول endpoint ذخیره‌شده، بعد MASQUE روی TCP با فرگمنت، بعد اسکن کامل؛ "
-                                + "پیشرفت هر مرحله روی صفحه‌ی اصلی دیده می‌شود. ساخت کلید جدید آخرین راه است."},
-                {"اگر کلید یا مسیر پیدا نشد چه کار کنم؟", String.valueOf(IconView.KEY),
-                        "اول از تب «لاگ» دکمه‌ی «تشخیص خودکار» را بزن و گزارشش را بفرست. "
-                                + "بعد موتور «سایفون» تنها و «خودکار» را امتحان کن. اگر باز هم وصل نشد، لاگ عیب‌یابی را کپی یا "
-                                + "اشتراک‌گذاری کن و بفرست تا علت دقیق معلوم شود (کلیدها در لاگ ماسک می‌شوند)."},
-                {"چطور پینگ را کمتر کنم؟", String.valueOf(IconView.GAUGE),
-                        "«کمترین پینگ» در صفحه‌ی اصلی اسکن تازه انجام می‌دهد و بهترین endpoint/کانفیگ را انتخاب می‌کند. "
-                                + "حالت اسکن «متعادل» چند گزینه را می‌سنجد و بهترین پینگ را برمی‌دارد."},
-                {"چطور کانفیگ Xray اضافه کنم؟", String.valueOf(IconView.QR),
-                        "در تب پروفایل با «اسکن کد QR» کد را با دوربین اسکن کن، یا لینک vless/vmess/trojan/ss یا لینک اشتراک را بچسبان."},
+                {I18n.t("تفاوت موتورهای اتصال چیست؟"), String.valueOf(IconView.ENGINE),
+                        I18n.t("سایفون (بدون کلید وارپ)، سایفون روی وارپ (PoW)، وارپ روی سایفون ")
+                                + I18n.t("(ثبت و اسکن از مسیر سایفون)، MASQUE روی HTTP/3 و HTTP/2، ")
+                                + I18n.t("WARP روی WireGuard، Aether gool و Xray با کانفیگ خودت. ")
+                                + I18n.t("حالت خودکار به‌ترتیب مسیرها را امتحان می‌کند و هرکدام واقعاً جواب داد همان وصل می‌شود.")},
+                {I18n.t("اگر اتصال برقرار نشد چه کار کنم؟"), String.valueOf(IconView.WIFI),
+                        I18n.t("اول بین وای‌فای و اینترنت همراه جابه‌جا شو. اگر باز هم وصل ")
+                                + I18n.t("نشد، از بخش لاگ «تشخیص خودکار» را اجرا کن. اتصال چندمرحله‌ای است: ")
+                                + I18n.t("اول endpoint ذخیره‌شده، بعد MASQUE روی TCP با فرگمنت، بعد اسکن کامل؛ ")
+                                + I18n.t("پیشرفت هر مرحله روی صفحه‌ی اصلی دیده می‌شود. ساخت کلید جدید آخرین راه است.")},
+                {I18n.t("اگر کلید یا مسیر پیدا نشد چه کار کنم؟"), String.valueOf(IconView.KEY),
+                        I18n.t("اول از تب «لاگ» دکمه‌ی «تشخیص خودکار» را بزن و گزارشش را بفرست. ")
+                                + I18n.t("بعد موتور «سایفون» تنها و «خودکار» را امتحان کن. اگر باز هم وصل نشد، لاگ عیب‌یابی را کپی یا ")
+                                + I18n.t("اشتراک‌گذاری کن و بفرست تا علت دقیق معلوم شود (کلیدها در لاگ ماسک می‌شوند).")},
+                {I18n.t("چطور پینگ را کمتر کنم؟"), String.valueOf(IconView.GAUGE),
+                        I18n.t("«کمترین پینگ» در صفحه‌ی اصلی اسکن تازه انجام می‌دهد و بهترین endpoint/کانفیگ را انتخاب می‌کند. ")
+                                + I18n.t("حالت اسکن «متعادل» چند گزینه را می‌سنجد و بهترین پینگ را برمی‌دارد.")},
+                {I18n.t("چطور کانفیگ Xray اضافه کنم؟"), String.valueOf(IconView.QR),
+                        I18n.t("در تب پروفایل با «اسکن کد QR» کد را با دوربین اسکن کن، یا لینک vless/vmess/trojan/ss یا لینک اشتراک را بچسبان.")},
         };
         LinearLayout faqCard = card();
         faqCard.setPadding(dp(18), dp(6), dp(18), dp(6));
@@ -1586,16 +1702,16 @@ public class MainActivity extends Activity {
                 new LinearLayout.LayoutParams(dp(48), dp(48)));
         LinearLayout aboutTexts = new LinearLayout(this);
         aboutTexts.setOrientation(LinearLayout.VERTICAL);
-        aboutTexts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        aboutTexts.setLayoutDirection(dir());
         aboutTexts.setPadding(0, 0, dp(14), 0);
-        aboutTexts.addView(tv("درباره و مجوزها", 15, TXT, true));
-        TextView aboutSub = tv("منابع، روش‌های اتصال و نسخهٔ برنامه", 12, MUTED, false);
+        aboutTexts.addView(tv(I18n.t("درباره و مجوزها"), 15, TXT, true));
+        TextView aboutSub = tv(I18n.t("منابع، روش‌های اتصال و نسخهٔ برنامه"), 12, MUTED, false);
         aboutSub.setPadding(0, dp(2), 0, 0);
         aboutTexts.addView(aboutSub);
         aboutRow.addView(aboutTexts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         aboutRow.addView(new IconView(this,
-                        aboutOpen ? IconView.CHEV_U : IconView.CHEV_L, FAINT),
+                        aboutOpen ? IconView.CHEV_U : chevFwd(), FAINT),
                 new LinearLayout.LayoutParams(dp(18), dp(18)));
         aboutRow.setOnClickListener(v -> {
             aboutOpen = !aboutOpen;
@@ -1604,35 +1720,36 @@ public class MainActivity extends Activity {
         about.addView(aboutRow);
         if (aboutOpen) {
             TextView body = tv(
-                    "Hex Pro VPN نسخه‌ی " + faNum(appVersionName()) + "\n"
+                    I18n.t("Hex Pro VPN نسخه‌ی ") + faNum(appVersionName()) + "\n"
                             + COPYRIGHT + "\n\n"
-                            + "ایده‌ی ترتیب اتصال MASQUE (HTTP/2، بعد HTTP/3، بعد WireGuard)، "
-                            + "اسکن سریع با پوشش gfw، پورت‌های محلی آزاد و تأیید خروجی با trace و "
-                            + "generate_204 با الهام از پروژه‌ی LML VPN گرفته شده (GPL-3.0):\n"
+                            + I18n.t("ایده‌ی ترتیب اتصال MASQUE (HTTP/2، بعد HTTP/3، بعد WireGuard)، ")
+                            + I18n.t("اسکن سریع با پوشش gfw، پورت‌های محلی آزاد و تأیید خروجی با trace و ")
+                            + I18n.t("generate_204 با الهام از پروژه‌ی LML VPN گرفته شده (GPL-3.0):\n")
                             + "https://github.com/nukesamp-crypto/LML-VPN\n"
-                            + "از آن پروژه کدی برداشته نشده؛ فقط ایده‌ی روش اتصال است.\n\n"
-                            + "روش fallback مرحله‌ای و نمایش مسیر زنده‌ی اتصال با الهام از پروژه‌ی "
-                            + "UAC SNI Spoofer for Android گرفته شده (AGPL-3.0):\n"
+                            + I18n.t("از آن پروژه کدی برداشته نشده؛ فقط ایده‌ی روش اتصال است.\n\n")
+                            + I18n.t("روش fallback مرحله‌ای و نمایش مسیر زنده‌ی اتصال با الهام از پروژه‌ی ")
+                            + I18n.t("UAC SNI Spoofer for Android گرفته شده (AGPL-3.0):\n")
                             + "https://github.com/Floxu1/UAC-SNI-Spoofer-Android\n"
-                            + "از آن پروژه کدی برداشته نشده؛ فقط ایده‌ی روش اتصال است.\n\n"
-                            + "هسته‌ی Aether v2.5.0 از CluvexStudio (AGPL-3.0):\n"
+                            + I18n.t("از آن پروژه کدی برداشته نشده؛ فقط ایده‌ی روش اتصال است.\n\n")
+                            + I18n.t("هسته‌ی Aether v2.5.0 از CluvexStudio (AGPL-3.0):\n")
                             + "https://github.com/CluvexStudio/Aether\n"
-                            + "متن کامل لایسنس و اطلاعیه‌های شخص ثالث داخل اپ (assets/licenses) هست و "
-                            + "سورس Aether از همان نشانی در دسترس است.\n"
-                            + "تونل سایفون: psiphon-tunnel-core از Psiphon Inc. (GPL-3.0)، "
-                            + "همراه باینری رسمی Aether:\n"
+                            + I18n.t("متن کامل لایسنس و اطلاعیه‌های شخص ثالث داخل اپ (assets/licenses) هست و ")
+                            + I18n.t("سورس Aether از همان نشانی در دسترس است.\n")
+                            + I18n.t("تونل سایفون: psiphon-tunnel-core از Psiphon Inc. (GPL-3.0)، ")
+                            + I18n.t("همراه باینری رسمی Aether:\n")
                             + "https://github.com/Psiphon-Labs/psiphon-tunnel-core\n"
-                            + "هسته‌ی Xray از AndroidLibXrayLite (MPL-2.0):\n"
+                            + I18n.t("هسته‌ی Xray از AndroidLibXrayLite (MPL-2.0):\n")
                             + "https://github.com/2dust/AndroidLibXrayLite\n"
-                            + "خواندن QR با کتابخانه‌ی ZXing (Apache-2.0):\n"
+                            + I18n.t("خواندن QR با کتابخانه‌ی ZXing (Apache-2.0):\n")
                             + "https://github.com/zxing/zxing\n"
-                            + "این اپ رسمی Cloudflare نیست و به آن وابسته نیست.",
+                            + I18n.t("این اپ رسمی Cloudflare نیست و به آن وابسته نیست."),
                     12, MUTED, false);
             body.setLineSpacing(dp(4), 1f);
             body.setPadding(0, dp(12), 0, dp(2));
             about.addView(body);
         }
         page.addView(about);
+        page.addView(linksRow());
         page.addView(copyright());
         return scroll(page);
     }
@@ -1673,12 +1790,12 @@ public class MainActivity extends Activity {
                         new LinearLayout.LayoutParams(dp(28), dp(28)));
                 LinearLayout texts = new LinearLayout(this);
                 texts.setOrientation(LinearLayout.VERTICAL);
-                texts.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                texts.setLayoutDirection(dir());
                 texts.setPadding(0, 0, dp(13), 0);
                 texts.addView(tv(p.name, 15,
                         idx == selected ? VIOLET : TXT, true));
-                String ping = p.ping > 0 ? "پینگ " + faNum(p.ping) + " ms"
-                        : p.ping == -2 ? "پاسخ نداد" : "پینگ تست نشده";
+                String ping = p.ping > 0 ? I18n.t("پینگ ") + faNum(p.ping) + " ms"
+                        : p.ping == -2 ? I18n.t("پاسخ نداد") : I18n.t("پینگ تست نشده");
                 TextView pingTv2 = tv(ping, 12, MUTED, false);
                 pingTv2.setPadding(0, dp(2), 0, 0);
                 texts.addView(pingTv2);
@@ -1744,7 +1861,7 @@ public class MainActivity extends Activity {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        sheet.setLayoutDirection(dir());
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Color.parseColor("#221842"), Color.parseColor("#120B26")});
@@ -1784,7 +1901,7 @@ public class MainActivity extends Activity {
     private LinearLayout sheetHead(int artKind, String title, String subtitle) {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.VERTICAL);
-        head.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        head.setLayoutDirection(dir());
         head.setGravity(Gravity.CENTER_HORIZONTAL);
         UiViews.ArtView art = new UiViews.ArtView(this, artKind);
         LinearLayout.LayoutParams aLp = new LinearLayout.LayoutParams(dp(104), dp(104));
@@ -1808,13 +1925,13 @@ public class MainActivity extends Activity {
     private void addProfileDialog() {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content.setLayoutDirection(dir());
         content.addView(sheetHead(5, "افزودن کانفیگ",
                 "لینک کانفیگ یا اشتراک را وارد کن."));
 
         LinearLayout inputBox = new LinearLayout(this);
         inputBox.setOrientation(LinearLayout.VERTICAL);
-        inputBox.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        inputBox.setLayoutDirection(dir());
         GradientDrawable inputBg = new GradientDrawable();
         inputBg.setColor(Color.parseColor("#0E0920"));
         inputBg.setCornerRadius(dp(20));
@@ -1887,10 +2004,10 @@ public class MainActivity extends Activity {
     private void newKeyDialog() {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content.setLayoutDirection(dir());
         content.addView(sheetHead(4, "کلید جدید بسازیم؟",
-                "با این کار، هویت فعلی WARP پاک می‌شود و دستگاه دوباره ثبت "
-                        + "می‌شود. اگر اتصال مشکلی ندارد، نیازی به کلید جدید نیست."));
+                I18n.t("با این کار، هویت فعلی WARP پاک می‌شود و دستگاه دوباره ثبت ")
+                        + I18n.t("می‌شود. اگر اتصال مشکلی ندارد، نیازی به کلید جدید نیست.")));
         final Dialog[] holder = new Dialog[1];
         LinearLayout confirm = primaryButton("ساخت کلید و اتصال", IconView.KEY);
         ((LinearLayout.LayoutParams) confirm.getLayoutParams())
@@ -1914,7 +2031,7 @@ public class MainActivity extends Activity {
     private void deleteProfileDialog(int idx, String name) {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        content.setLayoutDirection(dir());
         content.addView(sheetHead(2, "حذف پروفایل؟", name));
         final Dialog[] holder = new Dialog[1];
         LinearLayout confirm = primaryButton("حذف", -1);
@@ -1957,7 +2074,7 @@ public class MainActivity extends Activity {
                     final String links = decoded;
                     runOnUiThread(() -> addLinks(links));
                 } catch (Exception e) {
-                    runOnUiThread(() -> toast("گرفتن اشتراک ناموفق: " + e.getMessage()));
+                    runOnUiThread(() -> toast(I18n.t("گرفتن اشتراک ناموفق: ") + e.getMessage()));
                 }
             }, "sub-fetch").start();
         } else {
@@ -1999,7 +2116,7 @@ public class MainActivity extends Activity {
         if (added > 0) {
             Store.save(this, profiles);
             if (firstAdded >= 0) Store.setSelected(this, firstAdded);
-            toast(faNum(added) + " کانفیگ اضافه و انتخاب شد");
+            toast(faNum(added) + I18n.t(" کانفیگ اضافه و انتخاب شد"));
             if (tab == 4) showTab(4);
         } else {
             toast("کانفیگ معتبری پیدا نشد");
@@ -2068,7 +2185,7 @@ public class MainActivity extends Activity {
 
         LinearLayout diag = new LinearLayout(this);
         diag.setOrientation(LinearLayout.VERTICAL);
-        diag.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        diag.setLayoutDirection(dir());
         GradientDrawable diagBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Color.parseColor("#3D2A75"), Color.parseColor("#1E1738")});
@@ -2097,7 +2214,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < tileDefs.length; i++) {
             LinearLayout tile = new LinearLayout(this);
             tile.setOrientation(LinearLayout.VERTICAL);
-            tile.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            tile.setLayoutDirection(dir());
             tile.setGravity(Gravity.CENTER);
             GradientDrawable tileBg = new GradientDrawable();
             tileBg.setColor(Color.parseColor("#17102E"));
@@ -2185,7 +2302,7 @@ public class MainActivity extends Activity {
             logTv = null;
             LinearLayout empty = new LinearLayout(this);
             empty.setOrientation(LinearLayout.VERTICAL);
-            empty.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            empty.setLayoutDirection(dir());
             empty.setGravity(Gravity.CENTER_HORIZONTAL);
             empty.setPadding(0, dp(14), 0, dp(16));
             IconView listIcon = new IconView(this, IconView.LIST, FAINT);
@@ -2247,7 +2364,7 @@ public class MainActivity extends Activity {
             send.putExtra(Intent.EXTRA_SUBJECT, "Hex Pro VPN log");
             send.putExtra(Intent.EXTRA_TEXT, (diagReport.isEmpty() ? "" : diagReport + "\n")
                     + VpnEngineService.fullLog());
-            startActivity(Intent.createChooser(send, "اشتراک‌گذاری لاگ"));
+            startActivity(Intent.createChooser(send, I18n.t("اشتراک‌گذاری لاگ")));
         });
         logActions.addView(shareAction, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -2269,8 +2386,8 @@ public class MainActivity extends Activity {
 
     private void runDiagnostics() {
         diagRunning = true;
-        if (diagBtnLabel != null) diagBtnLabel.setText("در حال عیب‌یابی…");
-        if (diagStatusTv != null) diagStatusTv.setText("در حال اجرای آزمایش…");
+        if (diagBtnLabel != null) diagBtnLabel.setText(I18n.t("در حال عیب‌یابی…"));
+        if (diagStatusTv != null) diagStatusTv.setText(I18n.t("در حال اجرای آزمایش…"));
         new Thread(() -> {
             String report = Diagnostics.run(this, soFar ->
                     runOnUiThread(() -> {
@@ -2278,7 +2395,7 @@ public class MainActivity extends Activity {
                     }));
             diagReport = report;
             diagRunning = false;
-            VpnEngineService.logEvent("تشخیص خودکار انجام شد");
+            VpnEngineService.logEvent(I18n.t("تشخیص خودکار انجام شد"));
             runOnUiThread(() -> {
                 if (tab == 5) showTab(5);
                 toast("تشخیص تمام شد؛ گزارش را می‌توانی کپی و بفرستی");
@@ -2417,6 +2534,7 @@ public class MainActivity extends Activity {
 
     static String faNum(Object v) {
         String s = String.valueOf(v);
+        if (I18n.EN) return s;
         StringBuilder sb = new StringBuilder();
         for (char c : s.toCharArray()) {
             if (c >= '0' && c <= '9') sb.append((char) ('۰' + (c - '0')));

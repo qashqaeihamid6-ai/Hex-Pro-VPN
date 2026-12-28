@@ -81,8 +81,8 @@ public class QrScanActivity extends Activity {
                 == PackageManager.PERMISSION_GRANTED) {
             startPreviewWhenReady();
         } else {
-            statusTv.setText("برای اسکن QR به اجازه‌ی دوربین نیاز است؛ "
-                    + "تصویر دوربین فقط روی همین گوشی پردازش می‌شود.");
+            statusTv.setText(I18n.t("برای اسکن QR به اجازه‌ی دوربین نیاز است؛ ")
+                    + I18n.t("تصویر دوربین فقط روی همین گوشی پردازش می‌شود."));
             requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
         }
     }
@@ -104,14 +104,14 @@ public class QrScanActivity extends Activity {
 
         LinearLayout overlay = new LinearLayout(this);
         overlay.setOrientation(LinearLayout.VERTICAL);
-        overlay.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        overlay.setLayoutDirection(MainActivity.dir());
         overlay.setGravity(Gravity.CENTER_HORIZONTAL);
         overlay.setPadding(dp(20), dp(20), dp(20), dp(20));
 
         // Top bar: back (right in RTL), title, flashlight (left).
         FrameLayout top = new FrameLayout(this);
-        top.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        FrameLayout back = circleBtn(IconView.CHEV_R, TXT);
+        top.setLayoutDirection(MainActivity.dir());
+        FrameLayout back = circleBtn(MainActivity.chevBack(), TXT);
         FrameLayout.LayoutParams backLp = new FrameLayout.LayoutParams(dp(48), dp(48));
         backLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
         back.setLayoutParams(backLp);
@@ -120,7 +120,7 @@ public class QrScanActivity extends Activity {
             finish();
         });
         top.addView(back);
-        TextView title = tv("اسکن کد QR", 19, TXT, true);
+        TextView title = tv(I18n.t("اسکن کد QR"), 19, TXT, true);
         title.setGravity(Gravity.CENTER);
         top.addView(title, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -154,7 +154,7 @@ public class QrScanActivity extends Activity {
         flp.gravity = Gravity.CENTER_HORIZONTAL;
         overlay.addView(frame, flp);
 
-        statusTv = tv("کد QR کانفیگ را داخل کادر بگیر", 16, TXT, true);
+        statusTv = tv(I18n.t("کد QR کانفیگ را داخل کادر بگیر"), 16, TXT, true);
         statusTv.setGravity(Gravity.CENTER);
         statusTv.setPadding(dp(16), dp(18), dp(16), dp(4));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -163,7 +163,7 @@ public class QrScanActivity extends Activity {
         slp.gravity = Gravity.CENTER_HORIZONTAL;
         overlay.addView(statusTv, slp);
 
-        TextView sub = tv("اسکن به‌صورت خودکار انجام می‌شود.", 13, MUTED, false);
+        TextView sub = tv(I18n.t("اسکن به‌صورت خودکار انجام می‌شود."), 13, MUTED, false);
         sub.setGravity(Gravity.CENTER);
         sub.setPadding(dp(16), dp(2), dp(16), dp(10));
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
@@ -177,7 +177,7 @@ public class QrScanActivity extends Activity {
 
         LinearLayout cancel = new LinearLayout(this);
         cancel.setOrientation(LinearLayout.HORIZONTAL);
-        cancel.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        cancel.setLayoutDirection(MainActivity.dir());
         cancel.setGravity(Gravity.CENTER);
         cancel.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable btn = new GradientDrawable();
@@ -185,7 +185,7 @@ public class QrScanActivity extends Activity {
         btn.setCornerRadius(dp(22));
         btn.setStroke(Math.max(1, dp(1)), BORDER);
         cancel.setBackground(btn);
-        cancel.addView(tv("لغو و بازگشت", 15, TXT, true));
+        cancel.addView(tv(I18n.t("لغو و بازگشت"), 15, TXT, true));
         IconView closeIcon = new IconView(this, IconView.CLOSE, TXT);
         LinearLayout.LayoutParams ciLp = new LinearLayout.LayoutParams(dp(18), dp(18));
         ciLp.setMargins(0, 0, dp(9), 0);
@@ -265,12 +265,12 @@ public class QrScanActivity extends Activity {
         if (requestCode != REQ_CAMERA) return;
         if (grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            statusTv.setText("کد QR کانفیگ را داخل کادر بگیر");
+            statusTv.setText(I18n.t("کد QR کانفیگ را داخل کادر بگیر"));
             startPreviewWhenReady();
         } else {
-            statusTv.setText("اجازه‌ی دوربین داده نشد؛ برای اسکن QR از تنظیمات "
-                    + "گوشی اجازه‌ی دوربین Hex Pro VPN را فعال کن، یا کانفیگ را "
-                    + "با دکمه‌ی «افزودن کانفیگ» بچسبان.");
+            statusTv.setText(I18n.t("اجازه‌ی دوربین داده نشد؛ برای اسکن QR از تنظیمات ")
+                    + I18n.t("گوشی اجازه‌ی دوربین Hex Pro VPN را فعال کن، یا کانفیگ را ")
+                    + I18n.t("با دکمه‌ی «افزودن کانفیگ» بچسبان."));
         }
     }
 
@@ -308,7 +308,7 @@ public class QrScanActivity extends Activity {
                 cameraId = cm.getCameraIdList()[0];
             }
             if (cameraId == null) {
-                statusTv.setText("دوربینی روی این گوشی پیدا نشد.");
+                statusTv.setText(I18n.t("دوربینی روی این گوشی پیدا نشد."));
                 return;
             }
             reader = ImageReader.newInstance(1280, 720, ImageFormat.YUV_420_888, 2);
@@ -324,11 +324,11 @@ public class QrScanActivity extends Activity {
                 @Override public void onError(CameraDevice device, int error) {
                     device.close();
                     runOnUiThread(() -> statusTv.setText(
-                            "دوربین باز نشد؛ دوباره تلاش کن."));
+                            I18n.t("دوربین باز نشد؛ دوباره تلاش کن.")));
                 }
             }, handler);
         } catch (CameraAccessException | SecurityException e) {
-            statusTv.setText("دسترسی به دوربین ممکن نشد؛ اجازه‌ی دوربین را بررسی کن.");
+            statusTv.setText(I18n.t("دسترسی به دوربین ممکن نشد؛ اجازه‌ی دوربین را بررسی کن."));
         }
     }
 
@@ -347,7 +347,7 @@ public class QrScanActivity extends Activity {
                         }
                         @Override public void onConfigureFailed(CameraCaptureSession s) {
                             runOnUiThread(() -> statusTv.setText(
-                                    "پیش‌نمایش دوربین راه نیفتاد؛ دوباره تلاش کن."));
+                                    I18n.t("پیش‌نمایش دوربین راه نیفتاد؛ دوباره تلاش کن.")));
                         }
                     }, handler);
         } catch (CameraAccessException ignored) {
@@ -374,7 +374,7 @@ public class QrScanActivity extends Activity {
                     lastInvalid = text;
                     lastInvalidAt = now;
                     runOnUiThread(() -> statusTv.setText(
-                            "این QR کانفیگ معتبر Xray نیست؛ QR دیگری را اسکن کن."));
+                            I18n.t("این QR کانفیگ معتبر Xray نیست؛ QR دیگری را اسکن کن.")));
                 }
                 return;
             }

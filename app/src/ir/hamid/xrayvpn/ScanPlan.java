@@ -133,17 +133,17 @@ public final class ScanPlan {
         String p = peer.trim();
         switch (mode) {
             case "masque":
-                return new Stage("اتصال مستقیم به endpoint ذخیره‌شده",
+                return new Stage(I18n.t("اتصال مستقیم به endpoint ذخیره‌شده"),
                         15000, "--scan", "turbo", "--quick-reconnect",
                         "--h2", "--dual", "--noize", "firewall",
                         "--peer", p);
             case "psiphon-warp":
-                return new Stage("سایفون روی وارپ — endpoint ذخیره‌شده",
+                return new Stage(I18n.t("سایفون روی وارپ — endpoint ذخیره‌شده"),
                         30000, "--scan", "turbo", "--quick-reconnect",
                         "--h2", "--dual", "--noize", "firewall",
                         "--peer", p);
             case "warp":
-                return new Stage("اتصال مستقیم به endpoint ذخیره‌شده",
+                return new Stage(I18n.t("اتصال مستقیم به endpoint ذخیره‌شده"),
                         20000, "--scan", "turbo", "--quick-reconnect",
                         "--dual", "--peer", p);
             default:
@@ -154,17 +154,17 @@ public final class ScanPlan {
     /** Persian label for a network-type key (wifi|mobile|fixed|other). */
     public static String networkLabelFa(String netKey) {
         switch (netKey == null ? "" : netKey) {
-            case "wifi": return "وای‌فای";
-            case "mobile": return "داده‌ی موبایل";
-            case "fixed": return "شبکه‌ی ثابت";
-            default: return "این شبکه";
+            case "wifi": return I18n.t("وای‌فای");
+            case "mobile": return I18n.t("داده‌ی موبایل");
+            case "fixed": return I18n.t("شبکه‌ی ثابت");
+            default: return I18n.t("این شبکه");
         }
     }
 
     /** Diagnostics report header with the real, dynamic app version. */
     public static String diagnosticsHeader(String versionName) {
         String v = versionName == null ? "" : versionName.trim();
-        return "گزارش تشخیص خودکار Hex Pro VPN" + (v.isEmpty() ? "" : " " + v);
+        return I18n.t("گزارش تشخیص خودکار Hex Pro VPN") + (v.isEmpty() ? "" : " " + v);
     }
 
     /**
@@ -310,15 +310,15 @@ public final class ScanPlan {
         if (autoChain) {
             switch (mode) {
                 case "psiphon":
-                    all.add(new Stage("اتصال سایفون (بدون کلید وارپ)", 90000));
-                    all.add(new Stage("سایفون از مسیر CDN (meek)", 150000,
+                    all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"), 90000));
+                    all.add(new Stage(I18n.t("سایفون از مسیر CDN (meek)"), 150000,
                             "--psiphon-mode", "cdn"));
                     break;
                 case "warp-psiphon":
                     // Psiphon must connect first, then the MASQUE scan
                     // rides through it. No fragment: the H2 leg runs
                     // inside Psiphon, nothing to fragment against.
-                    all.add(new Stage("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون",
+                    all.add(new Stage(I18n.t("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون"),
                             150000, "--scan", "turbo", quick, "--h2", "--dual"));
                     break;
                 case "psiphon-warp":
@@ -326,27 +326,27 @@ public final class ScanPlan {
                     // MASQUE H2, dual-stack (UAC won on IPv6), turbo
                     // early-stop scan, core-default firewall noize, NO
                     // fragmentation. Fragment+gfw stays as fallback.
-                    all.add(new Stage("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)",
+                    all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
                             45000, "--scan", "turbo", quick, "--h2", "--dual",
                             "--noize", "firewall"));
-                    all.add(new Stage("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت",
+                    all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
                             75000, "--scan", "turbo", quick, "--fragment", "--h2",
                             "--dual", "--noize", "gfw"));
                     break;
                 case "warp":
                     String ws = quickScan(userScan, "balanced");
-                    all.add(new Stage("اتصال با endpoint ذخیره‌شده یا اسکن " + scanFa(ws),
+                    all.add(new Stage(I18n.t("اتصال با endpoint ذخیره‌شده یا اسکن ") + scanFa(ws),
                             budget("warp", ws, 40000), "--scan", ws, quick, "--dual"));
                     break;
                 case "aether":
-                    all.add(new Stage("اتصال gool با اسکن سریع",
+                    all.add(new Stage(I18n.t("اتصال gool با اسکن سریع"),
                             75000, "--scan", "turbo", quick, "--dual"));
                     break;
                 default: // masque: fast plain H2 first, fragment fallback
-                    all.add(new Stage("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع",
+                    all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
                             30000, "--scan", "turbo", quick,
                             "--h2", "--dual", "--noize", "firewall"));
-                    all.add(new Stage("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع",
+                    all.add(new Stage(I18n.t("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع"),
                             60000, "--scan", "turbo", quick,
                             "--fragment", "--h2", "--dual", "--noize", "gfw"));
                     break;
@@ -361,24 +361,24 @@ public final class ScanPlan {
                 // target 6, 60 s), keep thorough as the wide fallback
                 // with a budget that actually lets it finish.
                 String first = quickScan(userScan, "verified");
-                all.add(new Stage("اتصال با endpoint ذخیره‌شده یا اسکن " + scanFa(first),
+                all.add(new Stage(I18n.t("اتصال با endpoint ذخیره‌شده یا اسکن ") + scanFa(first),
                         budget("warp", first, 40000), "--scan", first, quick, "--fragment"));
-                all.add(new Stage("اسکن کامل با پوشش WireGuard قوی‌تر (gfw)",
+                all.add(new Stage(I18n.t("اسکن کامل با پوشش WireGuard قوی‌تر (gfw)"),
                         budget("warp", "thorough", 40000), "--scan", "thorough",
                         "--no-quick-reconnect", "--fragment", "--noize", "gfw"));
-                all.add(new Stage("اسکن تأییدی ironclad با پوشش حداکثری",
+                all.add(new Stage(I18n.t("اسکن تأییدی ironclad با پوشش حداکثری"),
                         budget("warp", "ironclad", 40000), "--scan", "ironclad",
                         "--no-quick-reconnect", "--fragment", "--noize", "aggressive"));
                 break;
             }
             case "aether": {
                 String first = quickScan(userScan, "balanced");
-                all.add(new Stage("اتصال gool با اسکن " + scanFa(first),
+                all.add(new Stage(I18n.t("اتصال gool با اسکن ") + scanFa(first),
                         budget("aether", first, 40000), "--scan", first, quick, "--fragment"));
-                all.add(new Stage("gool روی HTTP/2 (TCP) با فرگمنت و پوشش gfw",
+                all.add(new Stage(I18n.t("gool روی HTTP/2 (TCP) با فرگمنت و پوشش gfw"),
                         budget("aether", "balanced", 60000), "--scan", "balanced",
                         "--no-quick-reconnect", "--fragment", "--h2", "--noize", "gfw"));
-                all.add(new Stage("gool با اسکن ironclad و پوشش حداکثری",
+                all.add(new Stage(I18n.t("gool با اسکن ironclad و پوشش حداکثری"),
                         budget("aether", "ironclad", 60000), "--scan", "ironclad",
                         "--no-quick-reconnect", "--fragment", "--noize", "aggressive"));
                 break;
@@ -386,21 +386,21 @@ public final class ScanPlan {
             case "psiphon":
                 // Psiphon alone: no WARP key, no endpoint scan. Stage 2
                 // restricts to CDN-fronted meek for networks blocking rest.
-                all.add(new Stage("اتصال سایفون (بدون کلید وارپ)", 150000));
-                all.add(new Stage("سایفون از مسیر CDN (meek)", 210000,
+                all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"), 150000));
+                all.add(new Stage(I18n.t("سایفون از مسیر CDN (meek)"), 210000,
                         "--psiphon-mode", "cdn"));
                 break;
             case "psiphon-warp": {
                 // Psiphon over WARP (PoW, like UAC): MASQUE HTTP/2 base,
                 // Psiphon carried inside it.
                 String first = quickScan(userScan, "balanced");
-                all.add(new Stage("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)",
+                all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
                         45000, "--scan", "turbo", quick, "--h2", "--dual",
                         "--noize", "firewall"));
-                all.add(new Stage("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت",
+                all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
                         budget("psiphon-warp", first, 60000), "--scan", first, quick,
                         "--fragment", "--h2", "--dual", "--noize", "gfw"));
-                all.add(new Stage("سایفون روی وارپ — اسکن کامل ironclad",
+                all.add(new Stage(I18n.t("سایفون روی وارپ — اسکن کامل ironclad"),
                         budget("psiphon-warp", "ironclad", 60000), "--scan", "ironclad",
                         "--no-quick-reconnect", "--fragment", "--h2",
                         "--noize", "aggressive"));
@@ -411,10 +411,10 @@ public final class ScanPlan {
                 // HTTP/2 dial go out through Psiphon, so a filtered
                 // registration API / endpoint scan is bypassed.
                 String first = quickScan(userScan, "balanced");
-                all.add(new Stage("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون",
+                all.add(new Stage(I18n.t("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون"),
                         budget("warp-psiphon", first, 90000), "--scan", first, quick,
                         "--fragment", "--h2"));
-                all.add(new Stage("وارپ روی سایفون — اسکن کامل از مسیر سایفون",
+                all.add(new Stage(I18n.t("وارپ روی سایفون — اسکن کامل از مسیر سایفون"),
                         budget("warp-psiphon", "thorough", 60000), "--scan", "thorough",
                         "--no-quick-reconnect", "--fragment", "--h2", "--noize", "gfw"));
                 break;
@@ -425,16 +425,16 @@ public final class ScanPlan {
                 // scan + gfw noize; then HTTP/3; then a wide ironclad
                 // sweep over both IP families.
                 String second = quickScan(userScan, "balanced");
-                all.add(new Stage("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع",
+                all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
                         45000, "--scan", "turbo", quick,
                         "--h2", "--dual", "--noize", "firewall"));
-                all.add(new Stage("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع",
+                all.add(new Stage(I18n.t("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع"),
                         90000, "--scan", "turbo", quick,
                         "--fragment", "--h2", "--dual", "--noize", "gfw"));
-                all.add(new Stage("MASQUE روی HTTP/3 (QUIC) با اسکن " + scanFa(second),
+                all.add(new Stage(I18n.t("MASQUE روی HTTP/3 (QUIC) با اسکن ") + scanFa(second),
                         budget("masque", second, 40000), "--scan", second,
                         "--no-quick-reconnect", "--fragment", "--noize", "gfw"));
-                all.add(new Stage("MASQUE HTTP/2 با اسکن تأییدی ironclad (IPv4+IPv6)",
+                all.add(new Stage(I18n.t("MASQUE HTTP/2 با اسکن تأییدی ironclad (IPv4+IPv6)"),
                         budget("masque", "ironclad", 60000), "--scan", "ironclad",
                         "--no-quick-reconnect", "--fragment", "--h2",
                         "--noize", "aggressive", "--dual"));
@@ -446,11 +446,11 @@ public final class ScanPlan {
 
     public static String scanFa(String scan) {
         switch (scan == null ? "" : scan) {
-            case "turbo": return "سریع";
-            case "thorough": return "کامل";
-            case "verified": return "تأییدشده";
+            case "turbo": return I18n.t("سریع");
+            case "thorough": return I18n.t("کامل");
+            case "verified": return I18n.t("تأییدشده");
             case "ironclad": return "ironclad";
-            default: return "متعادل";
+            default: return I18n.t("متعادل");
         }
     }
 
@@ -461,30 +461,30 @@ public final class ScanPlan {
         if (l.contains("psiphon")) {
             if (l.contains("tunnel") && (l.contains("established")
                     || l.contains("ready") || l.contains("connected"))) {
-                return "تونل سایفون برقرار شد؛ بررسی خروجی…";
+                return I18n.t("تونل سایفون برقرار شد؛ بررسی خروجی…");
             }
-            return "در حال اتصال سایفون…";
+            return I18n.t("در حال اتصال سایفون…");
         }
         if (l.contains("register") || l.contains("provision") || l.contains("enroll")
                 || l.contains("identity")) {
-            return "ساخت کلید و ثبت دستگاه WARP…";
+            return I18n.t("ساخت کلید و ثبت دستگاه WARP…");
         }
         if (l.contains("verifying cached gateway") || l.contains("retrying last known-good")
                 || l.contains("cached gateway")) {
-            return "بررسی endpoint ذخیره‌شده‌ی قبلی…";
+            return I18n.t("بررسی endpoint ذخیره‌شده‌ی قبلی…");
         }
         if (l.contains("no usable warp endpoint") || l.contains("rescanning")) {
-            return "endpoint قبلی جواب نداد؛ اسکن دوباره…";
+            return I18n.t("endpoint قبلی جواب نداد؛ اسکن دوباره…");
         }
         if (l.contains("scanning") || l.contains("hunting") || l.contains("scan")) {
-            return "اسکن endpointهای WARP و انتخاب کمترین پینگ…";
+            return I18n.t("اسکن endpointهای WARP و انتخاب کمترین پینگ…");
         }
         if (l.contains("using cloudflare edge") || l.contains("establishing")
                 || l.contains("ready") || l.contains("established")) {
-            return "تونل در حال برقراری است؛ بررسی خروجی…";
+            return I18n.t("تونل در حال برقراری است؛ بررسی خروجی…");
         }
         if (l.contains("reconnect")) {
-            return "اتصال دوباره به تونل…";
+            return I18n.t("اتصال دوباره به تونل…");
         }
         return null;
     }
@@ -498,52 +498,52 @@ public final class ScanPlan {
         if (l.contains("exec format") || l.contains("cannot execute")
                 || l.contains("permission denied") || l.contains("libaether")
                 || l.contains("core exited") || l.contains("هسته متوقف")) {
-            return "هسته‌ی اتصال روی این گوشی همان اول اجرا نشد یا متوقف شد. "
-                    + "اپ را یک بار حذف و دوباره نصب کن؛ اگر باز هم شد، از تب «لاگ» "
-                    + "«تشخیص خودکار» را بزن و گزارشش را بفرست.";
+            return I18n.t("هسته‌ی اتصال روی این گوشی همان اول اجرا نشد یا متوقف شد. ")
+                    + I18n.t("اپ را یک بار حذف و دوباره نصب کن؛ اگر باز هم شد، از تب «لاگ» ")
+                    + I18n.t("«تشخیص خودکار» را بزن و گزارشش را بفرست.");
         }
         if (l.contains("address already in use") || l.contains("bind")) {
-            return "پورت محلی هسته درگیر بود؛ نسخه‌ی جدید پورت آزاد انتخاب می‌کند. "
-                    + "اپ‌های VPN دیگر را ببند و دوباره تلاش کن.";
+            return I18n.t("پورت محلی هسته درگیر بود؛ نسخه‌ی جدید پورت آزاد انتخاب می‌کند. ")
+                    + I18n.t("اپ‌های VPN دیگر را ببند و دوباره تلاش کن.");
         }
         if (l.contains("psiphon")) {
             if (l.contains("tunnel") && (l.contains("established")
                     || l.contains("ready") || l.contains("connected"))) {
-                return "تونل سایفون برقرار شد؛ بررسی خروجی…";
+                return I18n.t("تونل سایفون برقرار شد؛ بررسی خروجی…");
             }
-            return "در حال اتصال سایفون…";
+            return I18n.t("در حال اتصال سایفون…");
         }
         if (l.contains("register") || l.contains("provision") || l.contains("enroll")
                 || l.contains("api.cloudflare") || l.contains("cloudflareclient")) {
-            return "ساخت کلید و ثبت دستگاه WARP کامل نشد؛ مسیر رسیدن به سرور ثبت "
-                    + "کلادفلر روی این شبکه بسته یا کند است. اینترنت را عوض کن "
-                    + "(وای‌فای/داده) و دوباره تلاش کن؛ موتور «سایفون» به کلید وارپ "
-                    + "نیاز ندارد و موتور «وارپ روی سایفون» ثبت را از مسیر سایفون "
-                    + "انجام می‌دهد.";
+            return I18n.t("ساخت کلید و ثبت دستگاه WARP کامل نشد؛ مسیر رسیدن به سرور ثبت ")
+                    + I18n.t("کلادفلر روی این شبکه بسته یا کند است. اینترنت را عوض کن ")
+                    + I18n.t("(وای‌فای/داده) و دوباره تلاش کن؛ موتور «سایفون» به کلید وارپ ")
+                    + I18n.t("نیاز ندارد و موتور «وارپ روی سایفون» ثبت را از مسیر سایفون ")
+                    + I18n.t("انجام می‌دهد.");
         }
         if (l.contains("no usable warp endpoint") || l.contains("no endpoint")
                 || l.contains("scan")) {
-            return "هیچ endpoint سالمی برای " + modeLabel + " روی این شبکه پیدا نشد؛ "
-                    + "احتمالاً UDP و مسیرهای WARP روی این اپراتور بسته‌اند. "
-                    + "حالت اسکن «کامل» و موتور MASQUE (که روی TCP هم تلاش می‌کند) "
-                    + "را امتحان کن یا شبکه را عوض کن.";
+            return I18n.t("هیچ endpoint سالمی برای ") + modeLabel + I18n.t(" روی این شبکه پیدا نشد؛ ")
+                    + I18n.t("احتمالاً UDP و مسیرهای WARP روی این اپراتور بسته‌اند. ")
+                    + I18n.t("حالت اسکن «کامل» و موتور MASQUE (که روی TCP هم تلاش می‌کند) ")
+                    + I18n.t("را امتحان کن یا شبکه را عوض کن.");
         }
         if (l.contains("psiphon") && (l.contains("not found")
                 || l.contains("no such") || l.contains("needs the"))) {
-            return "باینری سایفون داخل اپ پیدا نشد. اپ را یک بار حذف و دوباره "
-                    + "نصب کن تا فایل‌های هسته سالم استخراج شوند.";
+            return I18n.t("باینری سایفون داخل اپ پیدا نشد. اپ را یک بار حذف و دوباره ")
+                    + I18n.t("نصب کن تا فایل‌های هسته سالم استخراج شوند.");
         }
         if (l.contains("psiphon")) {
-            return "اتصال سایفون روی این شبکه برقرار نشد. شبکه را عوض کن "
-                    + "(وای‌فای/داده) یا کشور خروجی سایفون را روی «خودکار» بگذار "
-                    + "و دوباره تلاش کن؛ لاگ عیب‌یابی را هم می‌توانی بفرستی.";
+            return I18n.t("اتصال سایفون روی این شبکه برقرار نشد. شبکه را عوض کن ")
+                    + I18n.t("(وای‌فای/داده) یا کشور خروجی سایفون را روی «خودکار» بگذار ")
+                    + I18n.t("و دوباره تلاش کن؛ لاگ عیب‌یابی را هم می‌توانی بفرستی.");
         }
         if (l.contains("permission") || l.contains("exec") || l.contains("no such file")) {
-            return "هسته‌ی اتصال روی این گوشی اجرا نشد. اپ را یک بار حذف و دوباره "
-                    + "نصب کن تا فایل‌های هسته سالم استخراج شوند.";
+            return I18n.t("هسته‌ی اتصال روی این گوشی اجرا نشد. اپ را یک بار حذف و دوباره ")
+                    + I18n.t("نصب کن تا فایل‌های هسته سالم استخراج شوند.");
         }
-        return "اتصال " + modeLabel + " برقرار نشد. اسکن مجدد را بزن؛ اگر روی این "
-                + "شبکه باز هم نشد، موتور دیگری یا شبکه‌ی دیگری را امتحان کن.";
+        return I18n.t("اتصال ") + modeLabel + I18n.t(" برقرار نشد. اسکن مجدد را بزن؛ اگر روی این ")
+                + I18n.t("شبکه باز هم نشد، موتور دیگری یا شبکه‌ی دیگری را امتحان کن.");
     }
 
     /**

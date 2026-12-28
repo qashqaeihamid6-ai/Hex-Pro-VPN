@@ -12,6 +12,10 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // v2.9 language (default Persian); read before any UI/service
+        // string is produced so status text matches the UI language.
+        I18n.EN = "en".equals(getSharedPreferences("hamid_vpn_pro",
+                MODE_PRIVATE).getString("lang", "fa"));
         initCore(this);
     }
 

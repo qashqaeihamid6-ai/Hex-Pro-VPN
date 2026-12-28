@@ -247,6 +247,23 @@ public class TestMain {
         check("peer stage none bad peer", ScanPlan.peerStage("masque", "junk")==null);
         check("auto psiphon caps shortened", ScanPlan.stages("psiphon","balanced",false,true).get(0).timeoutMs==90000);
         check("diagnostics header 2.8", ScanPlan.diagnosticsHeader("2.8").contains("Hex Pro VPN 2.8"));
+        // v2.9 i18n: Persian default passthrough, English table lookup
+        I18n.EN = false;
+        check("i18n fa passthrough", "موتورها".equals(I18n.t("موتورها")));
+        check("i18n fa null", I18n.t(null)==null);
+        I18n.EN = true;
+        check("i18n en nav engines", "Engines".equals(I18n.t("موتورها")));
+        check("i18n en nav speed", "Speed test".equals(I18n.t("تست سرعت")));
+        check("i18n en nav guide", "Guide".equals(I18n.t("راهنما")));
+        check("i18n en nav profile", "Profile".equals(I18n.t("پروفایل")));
+        check("i18n en nav log", "Log".equals(I18n.t("لاگ")));
+        check("i18n en auto", "Auto".equals(I18n.t("خودکار")));
+        check("i18n en psiphon", "Psiphon".equals(I18n.t("سایفون")));
+        check("i18n en fallback unknown", "ناموجود".equals(I18n.t("ناموجود")));
+        check("i18n table size >300", I18n.tableSize()>300);
+        check("i18n has region de", I18n.has("آلمان"));
+        I18n.EN = false;
+        check("diagnostics header 2.9", ScanPlan.diagnosticsHeader("2.9").contains("Hex Pro VPN 2.9"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

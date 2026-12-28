@@ -64,7 +64,7 @@ public class NetUtil {
         t.colo = kv.containsKey("colo") ? kv.get("colo") : "";
         t.warp = kv.containsKey("warp") ? kv.get("warp") : "";
         t.pingMs = (System.nanoTime() - t0) / 1000000L;
-        if (t.ip.isEmpty()) throw new Exception("trace بدون IP برگشت");
+        if (t.ip.isEmpty()) throw new Exception(I18n.t("trace بدون IP برگشت"));
         return t;
     }
 
@@ -291,7 +291,7 @@ public class NetUtil {
             c.disconnect();
         }
         double sec = (System.nanoTime() - t0) / 1e9;
-        if (total < 100000 || sec <= 0) throw new Exception("دانلود کامل نشد");
+        if (total < 100000 || sec <= 0) throw new Exception(I18n.t("دانلود کامل نشد"));
         return total * 8.0 / sec / 1e6;
     }
 
@@ -322,7 +322,7 @@ public class NetUtil {
         int code = c.getResponseCode();
         c.disconnect();
         double sec = (System.nanoTime() - t0) / 1e9;
-        if (code >= 400 || sec <= 0) throw new Exception("آپلود ناموفق: " + code);
+        if (code >= 400 || sec <= 0) throw new Exception(I18n.t("آپلود ناموفق: ") + code);
         return sent * 8.0 / sec / 1e6;
     }
 
@@ -339,10 +339,11 @@ public class NetUtil {
     }
 
     public static String countryFa(String loc) {
-        if (loc == null || loc.length() != 2) return "نامشخص";
+        if (loc == null || loc.length() != 2) return I18n.t("نامشخص");
         try {
-            String name = new Locale("fa", loc.toUpperCase(Locale.US))
-                    .getDisplayCountry(new Locale("fa"));
+            String lang = I18n.EN ? "en" : "fa";
+            String name = new Locale(lang, loc.toUpperCase(Locale.US))
+                    .getDisplayCountry(new Locale(lang));
             return name == null || name.isEmpty() ? loc : name;
         } catch (Exception e) {
             return loc;

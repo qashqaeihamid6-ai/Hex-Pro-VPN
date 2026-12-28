@@ -40,7 +40,7 @@ public class LinkParser {
         if (lower.startsWith("vmess://")) return parseVmess(t);
         if (lower.startsWith("ss://")) return parseShadowsocks(t);
         if (lower.startsWith("socks://")) return parseSocks(t);
-        throw new Exception("لینک شناخته نشد");
+        throw new Exception(I18n.t("لینک شناخته نشد"));
     }
 
     // ---------- helpers ----------
@@ -89,7 +89,7 @@ public class LinkParser {
             portStr = hostPort.substring(close + 2);
         } else {
             int colon = hostPort.lastIndexOf(':');
-            if (colon < 0) throw new Exception("پورت در لینک نیست");
+            if (colon < 0) throw new Exception(I18n.t("پورت در لینک نیست"));
             host = hostPort.substring(0, colon);
             portStr = hostPort.substring(colon + 1);
         }
@@ -331,7 +331,7 @@ public class LinkParser {
                 decoded = b64decode(userinfo);
             }
             int colon = decoded.indexOf(':');
-            if (colon < 0) throw new Exception("فرمت ss درست نیست");
+            if (colon < 0) throw new Exception(I18n.t("فرمت ss درست نیست"));
             method = decoded.substring(0, colon);
             password = decoded.substring(colon + 1);
             host = parts[1];
@@ -339,7 +339,7 @@ public class LinkParser {
         } else {
             String decoded = b64decode(rest);
             int at = decoded.lastIndexOf('@');
-            if (at < 0) throw new Exception("فرمت ss درست نیست");
+            if (at < 0) throw new Exception(I18n.t("فرمت ss درست نیست"));
             String userinfo = decoded.substring(0, at);
             int colon = userinfo.indexOf(':');
             method = userinfo.substring(0, colon);
