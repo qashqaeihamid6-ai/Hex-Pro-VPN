@@ -81,8 +81,8 @@ public final class ScanPlan {
             order.add("aether");
         } else {
             order.add("masque");
+            order.add("warp");      // v2.9.2: WG proven on Wi-Fi where MASQUE finds no gateway
             order.add("psiphon");
-            order.add("warp");
             order.add("warp-psiphon");
             order.add("psiphon-warp");
             order.add("aether");
@@ -310,9 +310,7 @@ public final class ScanPlan {
         if (autoChain) {
             switch (mode) {
                 case "psiphon":
-                    all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"), 90000));
-                    all.add(new Stage(I18n.t("سایفون از مسیر CDN (meek)"), 150000,
-                            "--psiphon-mode", "cdn"));
+                    all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"), 60000));
                     break;
                 case "warp-psiphon":
                     // Psiphon must connect first, then the MASQUE scan
@@ -330,7 +328,7 @@ public final class ScanPlan {
                             45000, "--scan", "turbo", quick, "--h2", "--dual",
                             "--noize", "firewall"));
                     all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
-                            75000, "--scan", "turbo", quick, "--fragment", "--h2",
+                            75000, "--scan", "turbo", "--no-quick-reconnect", "--fragment", "--h2",
                             "--dual", "--noize", "gfw"));
                     break;
                 case "warp":
@@ -347,8 +345,12 @@ public final class ScanPlan {
                             30000, "--scan", "turbo", quick,
                             "--h2", "--dual", "--noize", "firewall"));
                     all.add(new Stage(I18n.t("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع"),
-                            60000, "--scan", "turbo", quick,
+                            45000, "--scan", "turbo", "--no-quick-reconnect",
                             "--fragment", "--h2", "--dual", "--noize", "gfw"));
+                    all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
+                            45000, "--scan", "turbo", "--no-quick-reconnect",
+                            "--h2", "--dual", "--noize", "firewall",
+                            "--masque-sni", "ws.chatgpt.com"));
                     break;
             }
             return all;
@@ -398,7 +400,7 @@ public final class ScanPlan {
                         45000, "--scan", "turbo", quick, "--h2", "--dual",
                         "--noize", "firewall"));
                 all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
-                        budget("psiphon-warp", first, 60000), "--scan", first, quick,
+                        budget("psiphon-warp", first, 60000), "--scan", first, "--no-quick-reconnect",
                         "--fragment", "--h2", "--dual", "--noize", "gfw"));
                 all.add(new Stage(I18n.t("سایفون روی وارپ — اسکن کامل ironclad"),
                         budget("psiphon-warp", "ironclad", 60000), "--scan", "ironclad",
@@ -429,8 +431,12 @@ public final class ScanPlan {
                         45000, "--scan", "turbo", quick,
                         "--h2", "--dual", "--noize", "firewall"));
                 all.add(new Stage(I18n.t("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع"),
-                        90000, "--scan", "turbo", quick,
+                        90000, "--scan", "turbo", "--no-quick-reconnect",
                         "--fragment", "--h2", "--dual", "--noize", "gfw"));
+                all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
+                        60000, "--scan", "turbo", "--no-quick-reconnect",
+                        "--h2", "--dual", "--noize", "firewall",
+                        "--masque-sni", "ws.chatgpt.com"));
                 all.add(new Stage(I18n.t("MASQUE روی HTTP/3 (QUIC) با اسکن ") + scanFa(second),
                         budget("masque", second, 40000), "--scan", second,
                         "--no-quick-reconnect", "--fragment", "--noize", "gfw"));

@@ -75,6 +75,7 @@ public final class I18n {
         EN_TABLE.put("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع", "MASQUE over HTTP/2 (TCP 443) with fragmentation and fast scan");
         EN_TABLE.put("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع", "MASQUE over HTTP/2 with fragmentation and fast scan");
         EN_TABLE.put("MASQUE روی HTTP/3 (QUIC) با اسکن ", "MASQUE over HTTP/3 (QUIC) with ");
+        EN_TABLE.put("MASQUE با SNI جایگزین", "MASQUE with alternate SNI");
         EN_TABLE.put("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع", "MASQUE fast HTTP/2 route (IPv4+IPv6) with fast scan");
         EN_TABLE.put("UAC SNI Spoofer for Android گرفته شده (AGPL-3.0):\\n", "taken from UAC SNI Spoofer for Android (AGPL-3.0):\\n");
         EN_TABLE.put("UDP/DNS به 1.1.1.1: پاسخ نداد ✗ (UDP روی این شبکه بسته/کند است)", "UDP/DNS to 1.1.1.1: no response ✗ (UDP is blocked/slow on this network)");

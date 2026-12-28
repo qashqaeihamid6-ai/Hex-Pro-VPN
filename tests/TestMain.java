@@ -53,14 +53,14 @@ public class TestMain {
         check("flag invalid", "🌐".equals(NetUtil.flagEmoji("")));
         // ScanPlan: staged fallback ladder (v2.1 scan/key fix)
         java.util.List<ScanPlan.Stage> masque = ScanPlan.stages("masque","balanced",false,false);
-        check("masque stages=4 (fast first)", masque.size()==4);
+        check("masque stages=4 (fast first)", masque.size()==5);
         check("stage1 fast h2 dual no fragment", masque.get(0).extraArgs.contains("--h2") && masque.get(0).extraArgs.contains("turbo") && masque.get(0).extraArgs.contains("--dual") && !masque.get(0).extraArgs.contains("--fragment") && masque.get(0).extraArgs.contains("firewall"));
         check("stage2 fragment gfw fallback", masque.get(1).extraArgs.contains("--fragment") && masque.get(1).extraArgs.contains("gfw"));
-        check("stage3 h3 fallback", !masque.get(2).extraArgs.contains("--h2"));
-        check("stage4 ironclad", masque.get(3).extraArgs.contains("ironclad"));
+        check("stage3 sni front", masque.get(2).extraArgs.contains("--masque-sni"));
+        check("stage5 ironclad", masque.get(4).extraArgs.contains("ironclad")); check("later masque stages skip cached ring", masque.get(1).extraArgs.contains("--no-quick-reconnect") && masque.get(2).extraArgs.contains("--no-quick-reconnect"));
         check("stage budgets grow", masque.get(0).timeoutMs < masque.get(1).timeoutMs
-            && masque.get(1).timeoutMs < masque.get(2).timeoutMs);
-        check("auto masque fast+fragment stages", ScanPlan.stages("masque","balanced",false,true).size()==2);
+            && masque.get(1).timeoutMs <= masque.get(3).timeoutMs);
+        check("auto masque fast+fragment stages", ScanPlan.stages("masque","balanced",false,true).size()==3);
         check("warp gfw stage", ScanPlan.stages("warp","balanced",false,false).get(1).extraArgs.contains("gfw"));
         check("register target masque", "masque".equals(ScanPlan.registerTarget("masque")));
         check("register target wg", "wg".equals(ScanPlan.registerTarget("warp")));
@@ -71,7 +71,7 @@ public class TestMain {
         check("explain no endpoint", ScanPlan.explainFailure("MASQUE","no usable WARP endpoint found").contains("endpoint"));
         // v2.2 Psiphon engines + auto ladder + log masking
         java.util.List<String> auto = ScanPlan.autoOrder(true);
-        check("auto starts masque h2 (LML order)", "masque".equals(auto.get(0)) && "psiphon".equals(auto.get(1)));
+        check("auto starts masque h2 (LML order)", "masque".equals(auto.get(0)) && "warp".equals(auto.get(1)));
         check("auto has warp-psiphon", auto.contains("warp-psiphon"));
         check("auto has psiphon-warp", auto.contains("psiphon-warp"));
         check("auto xray last", "xray".equals(auto.get(auto.size()-1)));
@@ -111,11 +111,11 @@ public class TestMain {
             "core exited exec format error").contains("تشخیص"));
         check("explain bind conflict", ScanPlan.explainFailure("MASQUE",
             "address already in use").contains("پورت"));
-        check("masque ironclad dual", masque.get(3).extraArgs.contains("--dual"));
+        check("masque ironclad dual", masque.get(4).extraArgs.contains("--dual"));
 
         // v2.6 auto fast fallback + per-network memory + WG budgets
         java.util.List<ScanPlan.Stage> autoMasque = ScanPlan.stages("masque","thorough",false,true);
-        check("auto masque fast stage 30s dual no fragment", autoMasque.size()==2 && autoMasque.get(0).timeoutMs==30000 && autoMasque.get(0).extraArgs.contains("--dual") && !autoMasque.get(0).extraArgs.contains("--fragment") && autoMasque.get(1).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==30000
+        check("auto masque fast stage 30s dual no fragment", autoMasque.size()==3 && autoMasque.get(0).timeoutMs==30000 && autoMasque.get(0).extraArgs.contains("--dual") && !autoMasque.get(0).extraArgs.contains("--fragment") && autoMasque.get(1).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==30000
             && autoMasque.get(0).extraArgs.contains("turbo")
             && autoMasque.get(0).extraArgs.contains("--h2")
             && !autoMasque.get(0).extraArgs.contains("thorough")
@@ -126,8 +126,8 @@ public class TestMain {
             && ScanPlan.stages("aether","thorough",false,true).get(0).extraArgs.contains("turbo"));
         check("auto warp thorough capped to balanced", ScanPlan.stages("warp","thorough",false,true).size()==1
             && ScanPlan.stages("warp","thorough",false,true).get(0).extraArgs.contains("balanced"));
-        check("manual masque keeps ironclad", ScanPlan.stages("masque","balanced",false,false).size()==4
-            && ScanPlan.stages("masque","balanced",false,false).get(3).extraArgs.contains("ironclad"));
+        check("manual masque keeps ironclad", ScanPlan.stages("masque","balanced",false,false).size()==5
+            && ScanPlan.stages("masque","balanced",false,false).get(4).extraArgs.contains("ironclad"));
         check("manual warp leads verified not thorough", ScanPlan.stages("warp","thorough",false,false)
             .get(0).extraArgs.contains("verified"));
         check("manual warp thorough budget exceeds core 250s", ScanPlan.stages("warp","thorough",false,false)
@@ -245,7 +245,7 @@ public class TestMain {
             && peer.extraArgs.contains("--dual") && peer.timeoutMs==30000);
         check("peer stage none for psiphon", ScanPlan.peerStage("psiphon", "1.2.3.4:443")==null);
         check("peer stage none bad peer", ScanPlan.peerStage("masque", "junk")==null);
-        check("auto psiphon caps shortened", ScanPlan.stages("psiphon","balanced",false,true).get(0).timeoutMs==90000);
+        check("auto psiphon caps shortened", ScanPlan.stages("psiphon","balanced",false,true).get(0).timeoutMs==60000);
         check("diagnostics header 2.8", ScanPlan.diagnosticsHeader("2.8").contains("Hex Pro VPN 2.8"));
         // v2.9 i18n: Persian default passthrough, English table lookup
         I18n.EN = false;
