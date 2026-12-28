@@ -1,0 +1,197 @@
+package ir.hamid.xrayvpn;
+
+import android.content.Context;
+import android.os.Build;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * One-tap self-diagnosis for the log tab: can the cores execute, does
+ * DNS work, is the WARP registration API reachable, do known MASQUE
+ * endpoints answer TCP, does UDP leave the device, can a local SOCKS
+ * port bind. Every line is a real measurement; the report is meant to
+ * be copied/shared when a connect fails. No keys or credentials are
+ * included (identity files are only checked for existence/size).
+ */
+public final class Diagnostics {
+
+    private Diagnostics() {
+    }
+
+    public interface Progress {
+        void onLine(String reportSoFar);
+    }
+
+    public static String run(Context ctx, Progress progress) {
+        StringBuilder sb = new StringBuilder();
+        line(sb, progress, ScanPlan.diagnosticsHeader(appVersion(ctx)));
+        String netKey = Store.networkKey(ctx);
+        String lastOk = Store.lastOkEngine(ctx, netKey);
+        line(sb, progress, "شبکه‌ی فعلی: " + ScanPlan.networkLabelFa(netKey)
+                + (lastOk.isEmpty() ? ""
+                   : " · آخرین اتصال موفق روی این شبکه: "
+                     + VpnEngineService.labelOf(lastOk)));
+        line(sb, progress, "گوشی: " + Build.MANUFACTURER + " " + Build.MODEL
+                + " · اندروید " + Build.VERSION.RELEASE
+                + " (API " + Build.VERSION.SDK_INT + ")"
+                + " · معماری " + Build.SUPPORTED_ABIS[0]);
+        File nativeDir = new File(ctx.getApplicationInfo().nativeLibraryDir);
+        line(sb, progress, "پوشه‌ی هسته‌ها: " + nativeDir.getAbsolutePath());
+        checkBinary(sb, progress, new File(nativeDir, "libaether.so"),
+                new String[]{"--version"}, "هسته‌ی Aether");
+        checkBinary(sb, progress, new File(nativeDir, "libpsiphon.so"),
+                new String[]{"--help"}, "هسته‌ی سایفون");
+        checkBinary(sb, progress, new File(nativeDir, "libgojni.so"),
+                null, "هسته‌ی Xray (کتابخانه)");
+
+        File aetherDir = new File(ctx.getFilesDir(), "aether");
+        for (String name : new String[]{"aether.toml", "aether-masque.toml",
+                "aether-masque-gool.toml"}) {
+            File f = new File(aetherDir, name);
+            line(sb, progress, "هویت " + name + ": "
+                    + (f.exists() ? "موجود (" + f.length() + " بایت)" : "نیست"));
+        }
+
+        dns(sb, progress, "api.devices.cloudflare.com");
+        dns(sb, progress, "api.cloudflareclient.com");
+        dns(sb, progress, "www.cloudflare.com");
+        tcp(sb, progress, "API ثبت کلادفلر (نام)", "api.devices.cloudflare.com", 443);
+        tcp(sb, progress, "API ثبت کلادفلر (IP مستقیم)", "162.159.137.105", 443);
+        // Known MASQUE edge ranges (same families LML-VPN allowlists).
+        String[] edges = {"162.159.198.1", "162.159.197.1", "162.159.196.1",
+                "162.159.204.1", "188.114.98.1", "188.114.99.1"};
+        int okEdges = 0;
+        for (String edge : edges) {
+            if (tcp(sb, progress, "endpoint ماسک " + edge + ":443", edge, 443)) okEdges++;
+        }
+        line(sb, progress, "endpointهای پاسخ‌گو: " + okEdges + " از " + edges.length);
+        udpDns(sb, progress);
+        localBind(sb, progress);
+        line(sb, progress, "پایان تشخیص. اگر وصل نمی‌شوی همین گزارش را بفرست.");
+        return sb.toString();
+    }
+
+    private static void line(StringBuilder sb, Progress p, String text) {
+        sb.append(text).append('\n');
+        if (p != null) p.onLine(sb.toString());
+    }
+
+    private static void checkBinary(StringBuilder sb, Progress p, File bin,
+                                    String[] args, String label) {
+        if (!bin.exists()) {
+            line(sb, p, label + ": فایل پیدا نشد ✗");
+            return;
+        }
+        String base = label + ": موجود (" + (bin.length() / 1048576)
+                + " مگابایت، اجرایی=" + bin.canExecute() + ")";
+        if (args == null) {
+            line(sb, p, base);
+            return;
+        }
+        try {
+            String[] cmd = new String[args.length + 1];
+            cmd[0] = bin.getAbsolutePath();
+            System.arraycopy(args, 0, cmd, 1, args.length);
+            Process proc = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            StringBuilder out = new StringBuilder();
+            Thread reader = new Thread(() -> {
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                        proc.getInputStream(), StandardCharsets.UTF_8))) {
+                    String l;
+                    while ((l = r.readLine()) != null && out.length() < 400) {
+                        out.append(l).append(' ');
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            reader.start();
+            boolean done = proc.waitFor(6, TimeUnit.SECONDS);
+            if (!done) proc.destroyForcibly();
+            reader.join(1000);
+            String first = out.toString().trim();
+            if (first.length() > 120) first = first.substring(0, 120);
+            line(sb, p, base + " · اجرا: "
+                    + (done ? "کد خروج " + proc.exitValue() : "بدون خروج (در حال اجرا بود)")
+                    + (first.isEmpty() ? "" : " · " + ScanPlan.maskLog(first)));
+        } catch (Exception e) {
+            line(sb, p, base + " · اجرا نشد ✗ " + e.getMessage());
+        }
+    }
+
+    private static void dns(StringBuilder sb, Progress p, String host) {
+        long t0 = System.currentTimeMillis();
+        try {
+            InetAddress[] all = InetAddress.getAllByName(host);
+            StringBuilder ips = new StringBuilder();
+            for (InetAddress a : all) {
+                if (ips.length() > 0) ips.append(", ");
+                ips.append(a.getHostAddress());
+            }
+            line(sb, p, "DNS " + host + ": " + ips
+                    + " (" + (System.currentTimeMillis() - t0) + "ms)");
+        } catch (Exception e) {
+            line(sb, p, "DNS " + host + ": پاسخ نداد ✗ " + e.getMessage());
+        }
+    }
+
+    private static boolean tcp(StringBuilder sb, Progress p, String label,
+                               String host, int port) {
+        long t0 = System.currentTimeMillis();
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(host, port), 5000);
+            line(sb, p, label + ": وصل شد ✓ ("
+                    + (System.currentTimeMillis() - t0) + "ms)");
+            return true;
+        } catch (Exception e) {
+            line(sb, p, label + ": نشد ✗ " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
+
+    private static void udpDns(StringBuilder sb, Progress p) {
+        try (DatagramSocket sock = new DatagramSocket()) {
+            sock.setSoTimeout(5000);
+            byte[] q = new byte[]{
+                    0x12, 0x34, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 7, 'e', 'x', 'a', 'm', 'p',
+                    'l', 'e', 3, 'c', 'o', 'm', 0x00, 0x00, 0x01, 0x00, 0x01};
+            sock.send(new DatagramPacket(q, q.length,
+                    InetAddress.getByName("1.1.1.1"), 53));
+            byte[] buf = new byte[512];
+            DatagramPacket resp = new DatagramPacket(buf, buf.length);
+            long t0 = System.currentTimeMillis();
+            sock.receive(resp);
+            line(sb, p, "UDP/DNS به 1.1.1.1: پاسخ گرفت ✓ ("
+                    + (System.currentTimeMillis() - t0) + "ms)");
+        } catch (Exception e) {
+            line(sb, p, "UDP/DNS به 1.1.1.1: پاسخ نداد ✗ (UDP روی این شبکه بسته/کند است)");
+        }
+    }
+
+    private static void localBind(StringBuilder sb, Progress p) {
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+            line(sb, p, "پورت محلی SOCKS: آزاد است ✓ (پورت " + ss.getLocalPort() + ")");
+        } catch (Exception e) {
+            line(sb, p, "پورت محلی SOCKS: ساخته نشد ✗ " + e.getMessage());
+        }
+    }
+
+    /** Real installed versionName (the header used to hardcode 2.3). */
+    private static String appVersion(Context ctx) {
+        try {
+            return ctx.getPackageManager()
+                    .getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+}

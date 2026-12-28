@@ -1,0 +1,12 @@
+Connection-order idea credit
+============================
+
+The MASQUE connection order used by this app (MASQUE over HTTP/2 first,
+then HTTP/3, then WireGuard; turbo scan with gfw noize; free local
+ports; exit verification via Cloudflare trace with generate_204
+fallbacks and acceptance of the core's own end-to-end validated
+marker) was inspired by the approach of LML VPN
+(https://github.com/nukesamp-crypto/LML-VPN), licensed under
+GPL-3.0. No code was taken from that project; only the connection
+method idea. Its Android source tree is not in that repository
+(docs/BUILD.md), so the desktop engine logic was read as text.

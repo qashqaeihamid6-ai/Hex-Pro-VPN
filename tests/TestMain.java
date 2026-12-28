@@ -1,0 +1,253 @@
+import ir.hamid.xrayvpn.*;
+import org.json.JSONObject;
+public class TestMain {
+    static int pass=0, fail=0;
+    static void check(String name, boolean ok){ if(ok){pass++;System.out.println("PASS "+name);} else {fail++;System.out.println("FAIL "+name);} }
+    public static void main(String[] a) throws Exception {
+        String[] links = {
+          "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&sni=www.microsoft.com&type=tcp#TestReality",
+          "trojan://secretpass@example.com:443?security=tls&sni=example.com#Trojan1",
+          "ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ=@example.com:8388#SS1"
+        };
+        for (String l : links) {
+            LinkParser.Parsed p = LinkParser.parse(l);
+            check("parse "+p.protocol, p.outbound != null && p.port > 0);
+            String cfg = ConfigBuilder.buildVpnConfig(p.outbound);
+            check("vpn cfg "+p.protocol, new JSONObject(cfg).has("inbounds"));
+        }
+        String chain = ConfigBuilder.buildSocksChainConfig(18191);
+        JSONObject cj = new JSONObject(chain);
+        JSONObject out0 = cj.getJSONArray("outbounds").getJSONObject(0);
+        check("socks chain outbound flat settings", "socks".equals(out0.getString("protocol"))
+            && out0.getJSONObject("settings").getInt("port")==18191
+            && "127.0.0.1".equals(out0.getJSONObject("settings").getString("address")));
+        // v2.5 regression: current Xray core removed settings.servers/vnext
+        // nesting; every generated outbound must use flat settings.
+        check("socks chain no settings.servers", !out0.getJSONObject("settings").has("servers"));
+        String[] flatLinks = {
+          "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&sni=www.microsoft.com&type=tcp#R",
+          "vmess://eyJ2IjoiMiIsInBzIjoiViIsImFkZCI6ImV4YW1wbGUuY29tIiwicG9ydCI6NDQzLCJpZCI6IjExMTExMTExLTIyMjItMzMzMy00NDQ0LTU1NTU1NTU1NTU1NSIsImFpZCI6MCwic2N5IjoiYXV0byIsIm5ldCI6InRjcCIsInR5cGUiOiJub25lIiwiaG9zdCI6IiIsInBhdGgiOiIiLCJ0bHMiOiJ0bHMiLCJzbmkiOiJleGFtcGxlLmNvbSJ9",
+          "trojan://secretpass@example.com:443?security=tls&sni=example.com#T",
+          "ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ=@example.com:8388#S",
+          "socks://user:pass@example.com:1080#K"
+        };
+        for (String l : flatLinks) {
+            LinkParser.Parsed fp = LinkParser.parse(l);
+            JSONObject fs = fp.outbound.getJSONObject("settings");
+            check("flat settings "+fp.protocol, fs.has("address") && fs.has("port")
+                && !fs.has("servers") && !fs.has("vnext"));
+        }
+        LinkParser.Parsed h2 = LinkParser.parse(
+          "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=h2&path=%2Fh2&host=example.com&sni=example.com#H2");
+        JSONObject h2ss = h2.outbound.getJSONObject("streamSettings");
+        check("h2 transport migrated to xhttp stream-one",
+            "xhttp".equals(h2ss.getString("network")) && !h2ss.has("httpSettings")
+            && "stream-one".equals(h2ss.getJSONObject("xhttpSettings").getString("mode")));
+        check("fatal config error detected", ScanPlan.isFatalConfigError(
+            "config error: infra/conf: failed to build outbound config with tag proxy > "
+            + "The feature SOCKS outbound \"settings.servers\" has been removed and migrated"));
+        check("network failure not fatal config", !ScanPlan.isFatalConfigError("endpoint scan timeout"));
+        check("tun inbound present", cj.getJSONArray("inbounds").getJSONObject(0).getString("protocol").equals("tun"));
+        check("flag GB", NetUtil.flagEmoji("GB").length() >= 2);
+        check("country fa GB", NetUtil.countryFa("GB").length() > 1);
+        check("flag invalid", "🌐".equals(NetUtil.flagEmoji("")));
+        // ScanPlan: staged fallback ladder (v2.1 scan/key fix)
+        java.util.List<ScanPlan.Stage> masque = ScanPlan.stages("masque","balanced",false,false);
+        check("masque stages=4 (fast first)", masque.size()==4);
+        check("stage1 fast h2 dual no fragment", masque.get(0).extraArgs.contains("--h2") && masque.get(0).extraArgs.contains("turbo") && masque.get(0).extraArgs.contains("--dual") && !masque.get(0).extraArgs.contains("--fragment") && masque.get(0).extraArgs.contains("firewall"));
+        check("stage2 fragment gfw fallback", masque.get(1).extraArgs.contains("--fragment") && masque.get(1).extraArgs.contains("gfw"));
+        check("stage3 h3 fallback", !masque.get(2).extraArgs.contains("--h2"));
+        check("stage4 ironclad", masque.get(3).extraArgs.contains("ironclad"));
+        check("stage budgets grow", masque.get(0).timeoutMs < masque.get(1).timeoutMs
+            && masque.get(1).timeoutMs < masque.get(2).timeoutMs);
+        check("auto masque fast+fragment stages", ScanPlan.stages("masque","balanced",false,true).size()==2);
+        check("warp gfw stage", ScanPlan.stages("warp","balanced",false,false).get(1).extraArgs.contains("gfw"));
+        check("register target masque", "masque".equals(ScanPlan.registerTarget("masque")));
+        check("register target wg", "wg".equals(ScanPlan.registerTarget("warp")));
+        check("identity file preserved name", "aether-masque.toml".equals(ScanPlan.identityFile("masque")));
+        check("progress register fa", ScanPlan.progressFa("[*] registering identity") != null);
+        check("progress cached fa", ScanPlan.progressFa("verifying cached gateway 1.2.3.4") != null);
+        check("explain api blocked", ScanPlan.explainFailure("MASQUE","register failed api.cloudflareclient.com").contains("کلید"));
+        check("explain no endpoint", ScanPlan.explainFailure("MASQUE","no usable WARP endpoint found").contains("endpoint"));
+        // v2.2 Psiphon engines + auto ladder + log masking
+        java.util.List<String> auto = ScanPlan.autoOrder(true);
+        check("auto starts masque h2 (LML order)", "masque".equals(auto.get(0)) && "psiphon".equals(auto.get(1)));
+        check("auto has warp-psiphon", auto.contains("warp-psiphon"));
+        check("auto has psiphon-warp", auto.contains("psiphon-warp"));
+        check("auto xray last", "xray".equals(auto.get(auto.size()-1)));
+        check("auto no xray without profile", !ScanPlan.autoOrder(false).contains("xray"));
+        check("psiphon needs no identity", !ScanPlan.needsIdentity("psiphon"));
+        check("warp-psiphon needs identity", ScanPlan.needsIdentity("warp-psiphon"));
+        check("psiphon stages cdn fallback", ScanPlan.stages("psiphon","balanced",false,false)
+            .get(1).extraArgs.contains("cdn"));
+        check("psiphon-warp h2 stage", ScanPlan.stages("psiphon-warp","balanced",false,false)
+            .get(0).extraArgs.contains("--h2"));
+        check("warp-psiphon h2 stage", ScanPlan.stages("warp-psiphon","balanced",false,false)
+            .get(0).extraArgs.contains("--h2"));
+        check("progress psiphon fa", ScanPlan.progressFa("[*] psiphon connecting") != null);
+        check("explain psiphon missing bin", ScanPlan.explainFailure("سایفون",
+            "psiphon needs the psiphon-tunnel-core console client, and it was not found")
+            .contains("سایفون"));
+        String masked = ScanPlan.maskLog("private_key = abcdefghijklmnopqrstuvwxyz0123456789ABCD token: xyz "
+            + "uuid 11111111-2222-3333-4444-555555555555 endpoint 162.159.192.1:2408");
+        check("mask private key", !masked.contains("abcdefghijklmnopqrstuvwxyz0123456789ABCD"));
+        check("mask uuid", !masked.contains("11111111-2222"));
+        check("mask keeps endpoint", masked.contains("162.159.192.1:2408"));
+
+        // v2.3 trace acceptance + identity files + failure classification
+        NetUtil.Trace warpOn = NetUtil.parseTrace("ip=104.28.1.2\nloc=DE\nwarp=on\n");
+        NetUtil.Trace warpOff = NetUtil.parseTrace("ip=185.1.2.3\nloc=IR\nwarp=off\n");
+        check("parse trace ip/loc", warpOn != null && "DE".equals(warpOn.loc));
+        check("masque accepts warp=on", NetUtil.traceAccepted("masque", warpOn));
+        check("masque rejects warp=off", !NetUtil.traceAccepted("masque", warpOff));
+        check("warp rejects warp=off", !NetUtil.traceAccepted("warp", warpOff));
+        check("psiphon accepts warp=off", NetUtil.traceAccepted("psiphon", warpOff));
+        check("psiphon-warp accepts warp=off", NetUtil.traceAccepted("psiphon-warp", warpOff));
+        check("xray accepts warp=off", NetUtil.traceAccepted("xray", warpOff));
+        check("trace without ip null", NetUtil.parseTrace("warp=on\n") == null);
+        check("wg identity is base file", "aether.toml".equals(ScanPlan.identityFile("warp")));
+        check("gool identity file", "aether-masque-gool.toml".equals(ScanPlan.identityFile("aether")));
+        check("explain core exec death", ScanPlan.explainFailure("MASQUE",
+            "core exited exec format error").contains("تشخیص"));
+        check("explain bind conflict", ScanPlan.explainFailure("MASQUE",
+            "address already in use").contains("پورت"));
+        check("masque ironclad dual", masque.get(3).extraArgs.contains("--dual"));
+
+        // v2.6 auto fast fallback + per-network memory + WG budgets
+        java.util.List<ScanPlan.Stage> autoMasque = ScanPlan.stages("masque","thorough",false,true);
+        check("auto masque fast stage 30s dual no fragment", autoMasque.size()==2 && autoMasque.get(0).timeoutMs==30000 && autoMasque.get(0).extraArgs.contains("--dual") && !autoMasque.get(0).extraArgs.contains("--fragment") && autoMasque.get(1).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==30000
+            && autoMasque.get(0).extraArgs.contains("turbo")
+            && autoMasque.get(0).extraArgs.contains("--h2")
+            && !autoMasque.get(0).extraArgs.contains("thorough")
+            && !autoMasque.get(0).extraArgs.contains("ironclad"));
+        check("auto psiphon-warp fast+fragment turbo", ScanPlan.stages("psiphon-warp","thorough",false,true).size()==2 && !ScanPlan.stages("psiphon-warp","thorough",false,true).get(0).extraArgs.contains("--fragment") && ScanPlan.stages("psiphon-warp","thorough",false,true).get(1).extraArgs.contains("--fragment")); check("auto psiphon-warp turbo", ScanPlan.stages("psiphon-warp","thorough",false,true).size()==2
+            && ScanPlan.stages("psiphon-warp","thorough",false,true).get(0).extraArgs.contains("turbo"));
+        check("auto gool single turbo", ScanPlan.stages("aether","thorough",false,true).size()==1
+            && ScanPlan.stages("aether","thorough",false,true).get(0).extraArgs.contains("turbo"));
+        check("auto warp thorough capped to balanced", ScanPlan.stages("warp","thorough",false,true).size()==1
+            && ScanPlan.stages("warp","thorough",false,true).get(0).extraArgs.contains("balanced"));
+        check("manual masque keeps ironclad", ScanPlan.stages("masque","balanced",false,false).size()==4
+            && ScanPlan.stages("masque","balanced",false,false).get(3).extraArgs.contains("ironclad"));
+        check("manual warp leads verified not thorough", ScanPlan.stages("warp","thorough",false,false)
+            .get(0).extraArgs.contains("verified"));
+        check("manual warp thorough budget exceeds core 250s", ScanPlan.stages("warp","thorough",false,false)
+            .get(1).timeoutMs > 250000);
+        check("scan deadline wg thorough", ScanPlan.scanDeadlineMs("warp","thorough")==250000);
+        check("scan deadline masque turbo", ScanPlan.scanDeadlineMs("masque","turbo")==45000);
+        check("zero candidate scan detected", ScanPlan.isZeroCandidateScan(
+            "[-] scan deadline reached with no gateway"));
+        check("zero candidate wg detected", ScanPlan.isZeroCandidateScan(
+            "[-] no usable WireGuard endpoint found: prober: no clean endpoint found; rescanning shortly"));
+        check("candidate found not zero scan", !ScanPlan.isZeroCandidateScan(
+            "[+] candidate ok 162.159.199.2:8095 rtt=1.9s"));
+        check("deadline with gateway not zero scan", !ScanPlan.isZeroCandidateScan(
+            "[-] scan deadline reached"));
+        java.util.List<String> memMobile = ScanPlan.autoOrder(false, "psiphon");
+        check("remembered psiphon first on mobile", "psiphon".equals(memMobile.get(0))
+            && memMobile.contains("masque") && memMobile.size()==6);
+        java.util.List<String> memWifi = ScanPlan.autoOrder(true, "masque");
+        check("remembered masque first on wifi", "masque".equals(memWifi.get(0))
+            && "xray".equals(memWifi.get(memWifi.size()-1)));
+        check("remembered warp-psiphon first", "warp-psiphon".equals(
+            ScanPlan.autoOrder(false, "warp-psiphon").get(0)));
+        check("unknown remembered ignored", "masque".equals(
+            ScanPlan.autoOrder(false, "bogus").get(0)));
+        check("remembered xray needs profile", "masque".equals(
+            ScanPlan.autoOrder(false, "xray").get(0))
+            && "xray".equals(ScanPlan.autoOrder(true, "xray").get(0)));
+        check("diagnostics header dynamic version",
+            "گزارش تشخیص خودکار Hex Pro VPN 2.6".equals(ScanPlan.diagnosticsHeader("2.6")));
+        check("diagnostics header no hardcoded 2.3",
+            !ScanPlan.diagnosticsHeader("2.6").contains("2.3"));
+        check("network label mobile", ScanPlan.networkLabelFa("mobile").contains("موبایل"));
+        // v2.6 Psiphon region mapping (all codes in core egress list)
+        String egress = "AT AU BE CA CH CZ DE DK ES FR GB IE IN IT JP LT NL NO PL RO RS SE SG US";
+        String[][] regions = ScanPlan.psiphonRegions();
+        check("regions count auto+8", regions.length==9 && regions[0][0].isEmpty());
+        for (String[] r : regions) {
+            if (r[0].isEmpty()) continue;
+            check("region code supported "+r[0], r[0].length()==2
+                && r[0].equals(r[0].toUpperCase()) && egress.contains(r[0])
+                && r[1].length()>1);
+        }
+        check("region US label", "آمریکا".equals(ScanPlan.regionLabelFa("US")));
+        check("region CA label", "کانادا".equals(ScanPlan.regionLabelFa("CA")));
+        check("region FR label", "فرانسه".equals(ScanPlan.regionLabelFa("FR")));
+        check("region SE label", "سوئد".equals(ScanPlan.regionLabelFa("SE")));
+        check("region CH label", "سوئیس".equals(ScanPlan.regionLabelFa("CH")));
+        check("region applies psiphon modes", ScanPlan.usesPsiphonRegion("psiphon")
+            && ScanPlan.usesPsiphonRegion("psiphon-warp")
+            && ScanPlan.usesPsiphonRegion("warp-psiphon")
+            && !ScanPlan.usesPsiphonRegion("masque")
+            && !ScanPlan.usesPsiphonRegion("warp"));
+
+        // v2.6 QR content handling
+        QrContent qr1 = QrContent.parse(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls&type=ws#QR1");
+        check("qr single vless", qr1.kind==QrContent.Kind.LINKS && qr1.links.size()==1);
+        QrContent qrMulti = QrContent.parse(
+            "trojan://secretpass@example.com:443#T1\n"
+            + "ss://YWVzLTI1Ni1nY206cGFzc3dvcmQ=@example.com:8388#S1\n"
+            + "socks://user:pass@example.com:1080#K1");
+        check("qr multiple links", qrMulti.kind==QrContent.Kind.LINKS && qrMulti.links.size()==3);
+        QrContent qrSub = QrContent.parse("https://example.com/sub?token=abc");
+        check("qr subscription url", qrSub.kind==QrContent.Kind.SUBSCRIPTION
+            && qrSub.subscriptionUrl.startsWith("https://"));
+        check("qr invalid text", QrContent.parse("hello world").kind==QrContent.Kind.INVALID);
+        check("qr empty invalid", QrContent.parse("  ").kind==QrContent.Kind.INVALID);
+        check("qr null invalid", QrContent.parse(null).kind==QrContent.Kind.INVALID);
+        check("qr broken link invalid", QrContent.parse("vless://not-a-real-config")
+            .kind==QrContent.Kind.INVALID);
+        // ZXing encode -> decode roundtrip (same decoder the app bundles)
+        String qrPayload = "vless://11111111-2222-3333-4444-555555555555@example.com:443"
+            + "?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd"
+            + "&sni=www.microsoft.com&type=tcp#HexQR";
+        com.google.zxing.common.BitMatrix matrix = new com.google.zxing.qrcode.QRCodeWriter()
+            .encode(qrPayload, com.google.zxing.BarcodeFormat.QR_CODE, 240, 240);
+        byte[] lum = new byte[240*240];
+        for (int y=0;y<240;y++) for (int x=0;x<240;x++)
+            lum[y*240+x] = (byte)(matrix.get(x,y) ? 0 : 255);
+        String decoded = new com.google.zxing.qrcode.QRCodeReader().decode(
+            new com.google.zxing.BinaryBitmap(new com.google.zxing.common.HybridBinarizer(
+                new com.google.zxing.PlanarYUVLuminanceSource(lum,240,240,0,0,240,240,false))))
+            .getText();
+        check("zxing qr roundtrip", qrPayload.equals(decoded));
+        check("qr roundtrip imports as link", QrContent.parse(decoded).kind==QrContent.Kind.LINKS);
+        // v2.7 UI restructure: advanced page data sources stay intact
+        check("v27 scanFa turbo", "سریع".equals(ScanPlan.scanFa("turbo")));
+        check("v27 scanFa balanced default", "متعادل".equals(ScanPlan.scanFa("balanced")));
+        check("v27 scanFa thorough", "کامل".equals(ScanPlan.scanFa("thorough")));
+        check("v27 scanFa verified", "تأییدشده".equals(ScanPlan.scanFa("verified")));
+        String[][] regionsV27 = ScanPlan.psiphonRegions();
+        check("v27 regions count 9 auto first", regionsV27.length==9 && regionsV27[0][0].isEmpty());
+        check("v27 region label NL", "هلند".equals(ScanPlan.regionLabelFa("NL")));
+        check("v27 region label auto", ScanPlan.regionLabelFa("").contains("خودکار"));
+        check("v27 diagnostics header 2.7",
+            ScanPlan.diagnosticsHeader("2.7").contains("Hex Pro VPN 2.7"));
+        // v2.8 speed: mobile auto order, region caps, peer stage
+        check("mobile no-memory starts psiphon-warp", "psiphon-warp".equals(
+            ScanPlan.autoOrder(false, "", "mobile").get(0)));
+        check("wifi no-memory starts masque", "masque".equals(
+            ScanPlan.autoOrder(false, "", "wifi").get(0)));
+        check("mobile remembered wins", "masque".equals(
+            ScanPlan.autoOrder(false, "masque", "mobile").get(0)));
+        check("region cap auto psiphon 15s", ScanPlan.regionFirstPassCapMs("psiphon", true)==15000);
+        check("region cap auto chained 30s", ScanPlan.regionFirstPassCapMs("psiphon-warp", true)==30000);
+        check("region cap manual psiphon 45s", ScanPlan.regionFirstPassCapMs("psiphon", false)==45000);
+        check("region cap manual chained 75s", ScanPlan.regionFirstPassCapMs("warp-psiphon", false)==75000);
+        check("valid peer v4", ScanPlan.isValidPeer("162.159.199.2:443"));
+        check("valid peer v6", ScanPlan.isValidPeer("[2606:4700:103::bc72:63cd]:443"));
+        check("invalid peer host", !ScanPlan.isValidPeer("example.com:443"));
+        check("invalid peer empty", !ScanPlan.isValidPeer(""));
+        check("invalid peer port", !ScanPlan.isValidPeer("1.2.3.4:99999"));
+        ScanPlan.Stage peer = ScanPlan.peerStage("psiphon-warp", "[2606:4700:103::bc72:63cd]:443");
+        check("peer stage pow args", peer != null && peer.extraArgs.contains("--peer")
+            && peer.extraArgs.contains("--dual") && peer.timeoutMs==30000);
+        check("peer stage none for psiphon", ScanPlan.peerStage("psiphon", "1.2.3.4:443")==null);
+        check("peer stage none bad peer", ScanPlan.peerStage("masque", "junk")==null);
+        check("auto psiphon caps shortened", ScanPlan.stages("psiphon","balanced",false,true).get(0).timeoutMs==90000);
+        check("diagnostics header 2.8", ScanPlan.diagnosticsHeader("2.8").contains("Hex Pro VPN 2.8"));
+        System.out.println("RESULT pass="+pass+" fail="+fail);
+        if (fail>0) System.exit(1);
+    }
+}

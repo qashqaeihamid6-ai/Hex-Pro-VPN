@@ -1,0 +1,938 @@
+package ir.hamid.xrayvpn;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.net.TrafficStats;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.ParcelFileDescriptor;
+import android.os.Process;
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import libv2ray.CoreCallbackHandler;
+import libv2ray.CoreController;
+import libv2ray.Libv2ray;
+
+/**
+ * One VPN service, several real engines:
+ *  - xray:   user profile (vless/vmess/trojan/ss) straight into the TUN.
+ *  - warp:   Aether core, WARP over WireGuard, auto-registered + endpoint scan.
+ *  - masque: Aether core, WARP over MASQUE (HTTP/3, HTTP/2 fallback inside core).
+ *  - aether: Aether core gool mode (WireGuard inside MASQUE via NAT64).
+ *  - auto:   masque -> warp -> gool -> xray profile, first that really works.
+ * For the Aether modes the core exposes a local SOCKS5 proxy and Xray's TUN
+ * inbound forwards everything into it, so the whole device is covered.
+ * This app is excluded from the TUN so the cores' own sockets do not loop.
+ */
+public class VpnEngineService extends VpnService implements CoreCallbackHandler {
+
+    public static final String ACTION_START = "ir.hamid.xrayvpn.START";
+    public static final String ACTION_STOP = "ir.hamid.xrayvpn.STOP";
+    public static final String ACTION_STATE = "ir.hamid.xrayvpn.STATE";
+    public static final String EXTRA_ENGINE = "engine";       // auto|xray|warp|masque|aether
+    public static final String EXTRA_PROFILE_LINK = "link";   // for xray / auto fallback
+    public static final String EXTRA_PROFILE_NAME = "name";
+    public static final String EXTRA_SCAN = "scan";           // turbo|balanced|thorough
+    public static final String EXTRA_RESCAN = "rescan";       // ignore cached gateway
+    public static final String EXTRA_NEW_KEY = "newkey";      // wipe WARP identity first
+    public static final String EXTRA_PSIPHON_REGION = "psiphon_region"; // "" = auto
+
+    public static final int AETHER_SOCKS_PORT = 18191;
+    public static final int PSIPHON_SOCKS_PORT = 18192;
+    private static final String TAG = "HamidVPNPro";
+    private static final int NOTIF_ID = 1002;
+    private static final String CHANNEL_ID = "hamid_vpn_pro";
+    private static final Pattern IP_PORT = Pattern.compile(
+            "(\\d{1,3}(?:\\.\\d{1,3}){3}:\\d{2,5}|\\[[0-9a-fA-F:]+\\]:\\d{2,5})");
+
+    // ---- shared state read by the UI ----
+    public static volatile boolean running = false;
+    public static volatile boolean connecting = false;
+    public static volatile String statusText = "قطع است";
+    public static volatile String engineLabel = "—";
+    public static volatile String engineKey = "";
+    public static volatile String connectedName = "";
+    public static volatile String endpoint = "";
+    public static volatile String exitIp = "";
+    public static volatile String exitLoc = "";
+    public static volatile long pingMs = -1;
+    public static volatile long connectedSince = 0;
+    public static volatile String lastError = "";
+    public static volatile String lastLogLine = "";
+    // Live scan progress for the UI (real values from the core log/stages).
+    public static volatile String scanStageLabel = "";
+    public static volatile int scanStageIndex = 0;
+    public static volatile int scanStageTotal = 0;
+    public static volatile long scanStartedAt = 0;
+    public static volatile int endpointsSeen = 0;
+    public static volatile String logTail = "";
+    private static final java.util.ArrayDeque<String> logLines =
+            new java.util.ArrayDeque<>();
+    // Full timestamped, credential-masked log for the diagnostics page.
+    private static final java.util.ArrayDeque<String> fullLogLines =
+            new java.util.ArrayDeque<>();
+    public static String fullLog() {
+        synchronized (fullLogLines) {
+            StringBuilder sb = new StringBuilder();
+            for (String l : fullLogLines) sb.append(l).append('\n');
+            return sb.toString();
+        }
+    }
+    public static void logEvent(String msg) {
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss",
+                java.util.Locale.US).format(new java.util.Date());
+        synchronized (fullLogLines) {
+            fullLogLines.addLast(ts + "  " + ScanPlan.maskLog(msg));
+            while (fullLogLines.size() > 500) fullLogLines.removeFirst();
+        }
+    }
+    private static volatile long baseTx = 0;
+    private static volatile long baseRx = 0;
+
+    // Core readiness markers from its own log (LML-VPN trusts the core's
+    // end-to-end validated line when independent probes are blocked).
+    private volatile boolean coreValidated = false;
+    private volatile boolean innerValidated = false;
+    private volatile boolean socksReady = false;
+    // A full scan ended with zero usable candidates; the core would
+    // rescan the same way forever, so the stage ends immediately.
+    private volatile boolean zeroCandidateScan = false;
+    private volatile int coreExitCode = Integer.MIN_VALUE;
+
+    private CoreController controller;
+    private ParcelFileDescriptor tunInterface;
+    private java.lang.Process aetherProcess;
+    private Thread worker;
+    private volatile boolean stopRequested = false;
+
+    public static long uploadBytes() {
+        long tx = TrafficStats.getUidTxBytes(Process.myUid());
+        return tx == TrafficStats.UNSUPPORTED ? 0 : Math.max(0, tx - baseTx);
+    }
+
+    public static long downloadBytes() {
+        long rx = TrafficStats.getUidRxBytes(Process.myUid());
+        return rx == TrafficStats.UNSUPPORTED ? 0 : Math.max(0, rx - baseRx);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            stopRequested = true;
+            new Thread(() -> {
+                stopAll();
+                stopSelf();
+            }, "vpn-stop").start();
+            return START_NOT_STICKY;
+        }
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        final String engine = str(intent.getStringExtra(EXTRA_ENGINE), "auto");
+        final String link = str(intent.getStringExtra(EXTRA_PROFILE_LINK), "");
+        final String name = str(intent.getStringExtra(EXTRA_PROFILE_NAME), "");
+        final String scan = str(intent.getStringExtra(EXTRA_SCAN), "balanced");
+        final boolean rescan = intent.getBooleanExtra(EXTRA_RESCAN, false);
+        final boolean newKey = intent.getBooleanExtra(EXTRA_NEW_KEY, false);
+        final String psiphonRegion = str(intent.getStringExtra(EXTRA_PSIPHON_REGION), "");
+        // Guard against a second START racing the connect worker (e.g.
+        // rescan tapped while a connect is already in flight): two
+        // workers would fight over the core process and TUN.
+        if (connecting) {
+            logEvent("درخواست اتصال دوم نادیده گرفته شد؛ اتصال در حال انجام است");
+            return START_STICKY;
+        }
+        startForegroundNotification("در حال اتصال…");
+        stopRequested = false;
+        worker = new Thread(() -> connect(engine, link, name, scan, rescan, newKey, psiphonRegion),
+                "vpn-connect");
+        worker.start();
+        return START_STICKY;
+    }
+
+    private static String str(String v, String dflt) {
+        return v == null || v.isEmpty() ? dflt : v;
+    }
+
+    private void connect(String engine, String link, String name,
+                                      String scan, boolean rescan, boolean newKey,
+                                      String psiphonRegion) {
+        connecting = true;
+        running = false;
+        lastError = "";
+        scanStageLabel = "";
+        scanStageIndex = 0;
+        scanStageTotal = 0;
+        endpointsSeen = 0;
+        broadcast();
+        try {
+            stopCoresOnly();
+            App.initCore(this);
+            if (newKey) wipeWarpIdentity();
+
+            String netKey = Store.networkKey(this);
+            final String rememberedEngine = Store.lastOkEngine(this, netKey);
+            final String rememberedEndpoint = Store.lastOkEndpoint(this, netKey);
+            List<String> order = new ArrayList<>();
+            if ("auto".equals(engine)) {
+                // Start with the engine that last connected on this
+                // network type (e.g. Psiphon on Irancell mobile data,
+                // where direct MASQUE scans find zero candidates);
+                // the normal ladder remains as fallback.
+                String remembered = rememberedEngine;
+                order.addAll(ScanPlan.autoOrder(!link.isEmpty(), remembered, netKey));
+                if (!remembered.isEmpty() && remembered.equals(order.get(0))) {
+                    String hint = "آخرین اتصال موفق روی این شبکه ("
+                            + ScanPlan.networkLabelFa(netKey) + "): "
+                            + labelOf(remembered) + "؛ اول با همان تلاش می‌شود";
+                    logEvent(hint);
+                    setStatus(hint);
+                }
+            } else {
+                order.add(engine);
+            }
+            logEvent("شروع اتصال: موتور=" + engine + " اسکن=" + scan
+                    + " شبکه=" + ScanPlan.networkLabelFa(netKey)
+                    + (rescan ? " اسکن‌مجدد" : "") + (newKey ? " کلید‌جدید" : ""));
+
+            Exception failure = null;
+            for (String mode : order) {
+                if (stopRequested) throw new Exception("اتصال لغو شد");
+                try {
+                    startMode(mode, link, name, scan, rescan, "auto".equals(engine),
+                            psiphonRegion,
+                            mode.equals(rememberedEngine) ? rememberedEndpoint : "");
+                    failure = null;
+                    break;
+                } catch (Exception e) {
+                    Log.w(TAG, "mode " + mode + " failed: " + e.getMessage());
+                    logEvent("موتور " + labelOf(mode) + " ناموفق: " + e.getMessage());
+                    failure = e;
+                    stopCoresOnly();
+                    if (!"auto".equals(engine)) break;
+                    // A shared generated-config error fails every chained
+                    // engine identically; don't burn minutes retrying.
+                    if (ScanPlan.isFatalConfigError(e.getMessage())) {
+                        logEvent("خطای کانفیگ مشترک؛ تلاش موتورهای بعدی متوقف شد");
+                        break;
+                    }
+                    setStatus("حالت " + labelOf(mode) + " جواب نداد؛ تلاش با موتور بعدی…");
+                }
+            }
+            if (failure != null) throw failure;
+            Store.saveLastOk(this, netKey, engineKey, endpoint);
+
+            baseTx = nz(TrafficStats.getUidTxBytes(Process.myUid()));
+            baseRx = nz(TrafficStats.getUidRxBytes(Process.myUid()));
+            connectedSince = System.currentTimeMillis();
+            running = true;
+            connecting = false;
+            setStatus("محافظت شده");
+            startForegroundNotification(engineLabel + " · " + connectedName);
+            broadcast();
+            new Thread(this::exitRefreshLoop, "exit-refresh").start();
+        } catch (Throwable t) {
+            Log.e(TAG, "connect failed", t);
+            stopCoresOnly();
+            running = false;
+            connecting = false;
+            connectedSince = 0;
+            lastError = t.getMessage() == null ? t.toString() : t.getMessage();
+            setStatus("اتصال ناموفق");
+            broadcast();
+            stopForeground(true);
+            stopSelf();
+        }
+    }
+
+    private static long nz(long v) {
+        return v == TrafficStats.UNSUPPORTED ? 0 : v;
+    }
+
+    public static String labelOf(String mode) {
+        switch (mode) {
+            case "masque": return "WARP · MASQUE";
+            case "warp": return "WARP · WireGuard";
+            case "aether": return "Aether · gool";
+            case "psiphon": return "سایفون";
+            case "psiphon-warp": return "سایفون روی وارپ";
+            case "warp-psiphon": return "وارپ روی سایفون";
+            case "xray": return "Xray";
+            default: return mode;
+        }
+    }
+
+    private void startMode(String mode, String link, String name,
+                           String scan, boolean rescan, boolean strict,
+                           String psiphonRegion, String rememberedEndpoint)
+            throws Exception {
+        engineKey = mode;
+        endpoint = "";
+        exitIp = "";
+        exitLoc = "";
+        pingMs = -1;
+        if ("xray".equals(mode)) {
+            if (link.isEmpty()) throw new Exception("اول یک کانفیگ Xray اضافه کن");
+            setStatus("در حال اتصال با Xray…");
+            LinkParser.Parsed parsed = LinkParser.parse(link);
+            String config = ConfigBuilder.buildVpnConfig(parsed.outbound);
+            startTun(config, name.isEmpty() ? parsed.name : name);
+            engineLabel = "Xray · " + parsed.protocol.toUpperCase();
+            connectedName = name.isEmpty() ? parsed.name : name;
+            endpoint = parsed.address + ":" + parsed.port;
+            if (!verifyExit(ConfigBuilder.SOCKS_PORT, 20000) && strict) {
+                throw new Exception("خروجی Xray پاسخ نداد");
+            }
+            return;
+        }
+
+        // Aether-backed modes. Psiphon modes (core flags --psiphon-only /
+        // --psiphon chain / --psiphon-reverse, psiphon-tunnel-core bundled
+        // as libpsiphon.so in nativeLibraryDir):
+        //  psiphon      plain Psiphon on --bind, no WARP key/scan at all
+        //  psiphon-warp Psiphon inside MASQUE/WARP, served on --psiphon-bind
+        //  warp-psiphon MASQUE dialled through Psiphon; registration too
+        List<String> modeFlags = new ArrayList<>();
+        // Free local ports per run (LML-VPN does the same): a fixed port
+        // held by another VPN app made the core die on bind.
+        int aetherSocks = freePort();
+        int aetherHttp = freePort();
+        int psiphonSocks = freePort();
+        int psiphonHttp = freePort();
+        int socksPort = aetherSocks;
+        int probeHttpPort = aetherHttp;
+        switch (mode) {
+            case "warp": modeFlags.add("--wg"); break;
+            case "aether": modeFlags.add("--gool"); break;
+            case "psiphon":
+                modeFlags.add("--psiphon-only");
+                modeFlags.add("--psiphon-http");
+                modeFlags.add("127.0.0.1:" + psiphonHttp);
+                probeHttpPort = psiphonHttp;
+                break;
+            case "psiphon-warp":
+                modeFlags.add("--masque");
+                modeFlags.add("--psiphon");
+                modeFlags.add("--psiphon-bind");
+                modeFlags.add("127.0.0.1:" + psiphonSocks);
+                modeFlags.add("--psiphon-http");
+                modeFlags.add("127.0.0.1:" + psiphonHttp);
+                socksPort = psiphonSocks;
+                probeHttpPort = psiphonHttp;
+                break;
+            case "warp-psiphon":
+                modeFlags.add("--masque");
+                modeFlags.add("--psiphon-reverse");
+                modeFlags.add("--psiphon-bind");
+                modeFlags.add("127.0.0.1:" + psiphonSocks);
+                break;
+            default: modeFlags.add("--masque"); break;
+        }
+        if (mode.startsWith("psiphon") || "warp-psiphon".equals(mode)) {
+            File psi = new File(getApplicationInfo().nativeLibraryDir, "libpsiphon.so");
+            logEvent("باینری سایفون: " + (psi.exists()
+                    ? "موجود (" + (psi.length() / 1048576) + " مگابایت)" : "پیدا نشد!"));
+            if (!psi.exists()) {
+                throw new Exception("باینری سایفون داخل اپ پیدا نشد؛ اپ را حذف و دوباره نصب کن");
+            }
+        }
+        // Provision the WARP key first, on its own, so a blocked registration
+        // API is reported as exactly that instead of a generic scan failure.
+        // Psiphon-only needs no key at all.
+        if (ScanPlan.needsIdentity(mode)) ensureIdentity(mode);
+        List<ScanPlan.Stage> stages = new ArrayList<>(
+                ScanPlan.stages(mode, scan, rescan, strict));
+        // v2.8: dial the remembered clean gateway directly first
+        // (--peer skips scanning); short cap, normal stages follow.
+        if (!rescan) {
+            ScanPlan.Stage peer = ScanPlan.peerStage(mode, rememberedEndpoint);
+            if (peer != null) {
+                stages.add(0, peer);
+                logEvent("endpoint ذخیره‌شده‌ی این شبکه اول امتحان می‌شود: "
+                        + rememberedEndpoint);
+            }
+        }
+        Exception stageFailure = runStages(mode, modeFlags, stages, psiphonRegion,
+                aetherSocks, aetherHttp, probeHttpPort, socksPort,
+                ScanPlan.usesPsiphonRegion(mode)
+                        && psiphonRegion != null && !psiphonRegion.isEmpty()
+                        ? ScanPlan.regionFirstPassCapMs(mode, strict) : 0);
+        if (stageFailure != null && !stopRequested
+                && ScanPlan.usesPsiphonRegion(mode)
+                && psiphonRegion != null && !psiphonRegion.isEmpty()) {
+            // Chosen Psiphon country (US/CA/FR/SE/CH have fewer
+            // servers) did not connect in bounded time: retry once
+            // with auto region instead of hanging/failing outright.
+            String note = "کشور انتخابی سایفون (" + ScanPlan.regionLabelFa(psiphonRegion)
+                    + ") در دسترس نبود؛ تلاش دوباره با کشور خودکار…";
+            logEvent(note);
+            setStatus(note);
+            stageFailure = runStages(mode, modeFlags, stages, "",
+                    aetherSocks, aetherHttp, probeHttpPort, socksPort, 0);
+            if (stageFailure == null) {
+                logEvent("با کشور خودکار سایفون وصل شد");
+            }
+        }
+        if (stageFailure != null) {
+            throw new Exception(ScanPlan.explainFailure(labelOf(mode), logTail)
+                    + "\n(" + stageFailure.getMessage() + ")");
+        }
+        String config = ConfigBuilder.buildSocksChainConfig(socksPort);
+        startTun(config, labelOf(mode));
+        engineLabel = labelOf(mode);
+        connectedName = NetUtil.countryFa(exitLoc)
+                + (endpoint.isEmpty() ? "" : " · " + endpoint);
+    }
+
+    /** Run one engine's stages; returns null on success, else failure. */
+    private Exception runStages(String mode, List<String> modeFlags,
+                                List<ScanPlan.Stage> stages, String region,
+                                int aetherSocks, int aetherHttp,
+                                int probeHttpPort, int socksPort,
+                                long timeoutCapMs) throws Exception {
+        scanStageTotal = stages.size();
+        Exception stageFailure = null;
+        for (int i = 0; i < stages.size(); i++) {
+            if (stopRequested) throw new Exception("اتصال لغو شد");
+            ScanPlan.Stage stage = stages.get(i);
+            scanStageIndex = i + 1;
+            scanStageLabel = stage.labelFa;
+            scanStartedAt = System.currentTimeMillis();
+            endpointsSeen = 0;
+            setStatus("مرحله‌ی " + (i + 1) + " از " + stages.size() + " — "
+                    + stage.labelFa);
+            logEvent(labelOf(mode) + " — مرحله‌ی " + (i + 1) + "/" + stages.size()
+                    + ": " + stage.labelFa
+                    + (region != null && !region.isEmpty()
+                       ? " (کشور سایفون: " + ScanPlan.regionLabelFa(region) + ")"
+                       : ""));
+            long timeout = timeoutCapMs > 0
+                    ? Math.min(stage.timeoutMs, timeoutCapMs) : stage.timeoutMs;
+            try {
+                startAether(mode, modeFlags, stage.extraArgs, region,
+                        aetherSocks, aetherHttp);
+                waitForTunnel(mode, probeHttpPort, socksPort, timeout);
+                return null;
+            } catch (Exception e) {
+                stageFailure = e;
+                Log.w(TAG, "stage " + (i + 1) + " of " + mode + " failed: "
+                        + e.getMessage());
+                stopAetherOnly();
+                if (stopRequested) throw e;
+                if (i + 1 < stages.size()) {
+                    setStatus("این مرحله جواب نداد؛ تلاش با روش بعدی…");
+                }
+            }
+        }
+        return stageFailure;
+    }
+
+    /** Wait until the Aether tunnel really carries traffic. */
+    private void waitForTunnel(String mode, int httpPort, int socksPort,
+                               long timeoutMs) throws Exception {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        long validatedAt = 0;
+        boolean probedAfterValidation = false;
+        while (System.currentTimeMillis() < deadline) {
+            if (stopRequested) throw new Exception("اتصال لغو شد");
+            if (!aetherAlive()) {
+                throw new Exception("هسته‌ی Aether متوقف شد (کد خروج "
+                        + coreExitCode + "): " + lastLogLine);
+            }
+            if (zeroCandidateScan && !coreValidated && !socksReady) {
+                throw new Exception("اسکن بدون هیچ endpoint سالمی تمام شد");
+            }
+            boolean validated = "aether".equals(mode) ? innerValidated : coreValidated;
+            if (validated && validatedAt == 0) {
+                validatedAt = System.currentTimeMillis();
+                logEvent("هسته عبور واقعی ترافیک را تأیید کرد؛ بررسی خروجی…");
+            }
+            // v2.8: only probe once the core says the data plane is up
+            // (or its SOCKS listener is open). Probing earlier just
+            // burned up to 3x6 s of sequential timeouts per loop, and
+            // the generate_204 fallbacks are skipped once the core has
+            // validated end-to-end. TUN no longer waits on a slow
+            // trace: one probe attempt + a 6 s grace after core
+            // validation is enough (exit IP refreshes in background).
+            if (validated || socksReady) {
+                NetUtil.Trace t = NetUtil.probeTunnel(mode, httpPort, socksPort,
+                        4000, !validated);
+                if (validated) probedAfterValidation = true;
+                if (t != null && !"warp-off".equals(t.verification)) {
+                    if (!t.ip.isEmpty()) { exitIp = t.ip; exitLoc = t.loc; }
+                    pingMs = t.pingMs;
+                    logEvent("خروجی تأیید شد (" + t.verification + ")"
+                            + (t.ip.isEmpty() ? "" : " IP=" + t.ip + " " + t.loc));
+                    return;
+                }
+                if (t != null) {
+                    // warp=off on a WARP mode: traffic is leaking direct.
+                    logEvent("خروجی warp=off بود؛ این مسیر رد شد");
+                    throw new Exception("خروجی این مسیر از WARP رد نشد (warp=off)");
+                }
+                if (validatedAt > 0 && probedAfterValidation
+                        && System.currentTimeMillis() - validatedAt > 6000) {
+                    logEvent("بررسی مستقل خروجی پاسخ نداد؛ تأیید خود هسته پذیرفته شد");
+                    pingMs = -1;
+                    return;
+                }
+            }
+            Thread.sleep(validated || socksReady ? 700 : 1200);
+        }
+        throw new Exception(("psiphon".equals(mode)
+                ? "تونل سایفون در این مرحله برقرار نشد ("
+                : "در این مرحله endpoint سالمی پیدا نشد (")
+                + (timeoutMs / 1000) + " ثانیه اسکن شد)");
+    }
+
+    private static int freePort() {
+        try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
+            return ss.getLocalPort();
+        } catch (Exception e) {
+            return AETHER_SOCKS_PORT;
+        }
+    }
+
+    /**
+     * Register the WARP identity (key generation + device enrollment) as a
+     * separate step with TLS fragmentation, retrying once. Skipped when an
+     * identity from a previous version/run already exists, so the user's
+     * saved key is preserved.
+     */
+    private void ensureIdentity(String mode) {
+        File identity = new File(aetherDir(), ScanPlan.identityFile(mode));
+        if (identity.exists() && identity.length() > 0) return;
+        scanStageLabel = "ساخت کلید و ثبت دستگاه WARP";
+        setStatus("ساخت کلید و ثبت دستگاه WARP…");
+        // Attempt 1: normal registration with fragmentation.
+        // Attempt 2: bypass possibly-poisoned DNS for the registration API
+        //   by dialling a known Cloudflare API address directly while
+        //   keeping the real SNI/Host (core --api-address/--api-sni).
+        // warp-psiphon: registration itself goes out through Psiphon.
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                List<String> cmd = aetherCommand();
+                cmd.add("--register");
+                cmd.add(ScanPlan.registerTarget(mode));
+                cmd.add("--fragment");
+                cmd.add("--native-lib-dir");
+                cmd.add(getApplicationInfo().nativeLibraryDir);
+                cmd.add("--psiphon-dir");
+                cmd.add(new File(aetherDir(), "psiphon").getAbsolutePath());
+                if ("warp-psiphon".equals(mode)) {
+                    cmd.add("--psiphon-reverse");
+                } else if (attempt == 2) {
+                    cmd.add("--api-address");
+                    cmd.add("162.159.137.105");
+                    cmd.add("--api-sni");
+                    cmd.add("api.devices.cloudflare.com");
+                    cmd.add("--api-host");
+                    cmd.add("api.devices.cloudflare.com");
+                }
+                logEvent("ثبت کلید WARP، تلاش " + attempt
+                        + ("warp-psiphon".equals(mode) ? " از مسیر سایفون"
+                           : attempt == 2 ? " با آدرس مستقیم API" : ""));
+                cmd.add("--config");
+                cmd.add(new File(aetherDir(), "aether.toml").getAbsolutePath());
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.directory(aetherDir());
+                pb.redirectErrorStream(true);
+                pb.environment().put("HOME", aetherDir().getAbsolutePath());
+                pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
+                java.lang.Process proc = pb.start();
+                Thread pump = new Thread(() -> pumpLog(proc), "aether-register-log");
+                pump.start();
+                boolean done = proc.waitFor("warp-psiphon".equals(mode) ? 240 : 90, TimeUnit.SECONDS);
+                if (!done) {
+                    proc.destroyForcibly();
+                    Log.w(TAG, "identity registration timed out, attempt " + attempt);
+                } else if (proc.exitValue() == 0
+                        || (identity.exists() && identity.length() > 0)) {
+                    Log.i(TAG, "WARP identity ready for " + mode);
+                    logEvent("کلید WARP آماده شد (" + labelOf(mode) + ")");
+                    return;
+                } else {
+                    Log.w(TAG, "identity registration exit " + proc.exitValue()
+                            + ", attempt " + attempt);
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "identity registration error: " + e.getMessage());
+            }
+            if (stopRequested) return;
+        }
+        // Not fatal here: the tunnel stages retry provisioning inside the
+        // core and their failure message explains the registration problem.
+        Log.w(TAG, "identity pre-registration did not confirm; continuing to scan");
+    }
+
+    private List<String> aetherCommand() throws Exception {
+        String nativeDir = getApplicationInfo().nativeLibraryDir;
+        File bin = new File(nativeDir, "libaether.so");
+        if (!bin.exists()) throw new Exception("هسته‌ی Aether در اپ پیدا نشد");
+        if (!bin.canExecute()) {
+            // extractNativeLibs=true normally keeps the exec bit; restore it
+            // defensively so a stripped bit never masquerades as "no endpoint".
+            bin.setExecutable(true, false);
+        }
+        List<String> cmd = new ArrayList<>();
+        cmd.add(bin.getAbsolutePath());
+        return cmd;
+    }
+
+    /** Read exit IP/country/ping through the local SOCKS inbound. */
+    private boolean verifyExit(int socksPort, int waitMs) {
+        long deadline = System.currentTimeMillis() + waitMs;
+        while (System.currentTimeMillis() < deadline && !stopRequested) {
+            try {
+                NetUtil.Trace t = NetUtil.probeTunnel("xray", 0, socksPort, 7000);
+                if (t != null && !"warp-off".equals(t.verification)) {
+                    if (!t.ip.isEmpty()) { exitIp = t.ip; exitLoc = t.loc; }
+                    pingMs = t.pingMs;
+                    return true;
+                }
+                Thread.sleep(2000);
+            } catch (Exception e) {
+                try {
+                    Thread.sleep(2000);
+                } catch (InterruptedException ignored) {
+                }
+            }
+        }
+        // Tunnel is up but the exit check did not answer; keep it, UI shows —.
+        Log.w(TAG, "exit verify did not answer");
+        return false;
+    }
+
+    private void exitRefreshLoop() {
+        // v2.8: refresh exit IP/country immediately in background
+        // (TUN is already up; UAC does the same), then every 30 s.
+        while (running && !stopRequested) {
+            try {
+                NetUtil.Trace t = NetUtil.trace(ConfigBuilder.SOCKS_PORT, 8000);
+                exitIp = t.ip;
+                exitLoc = t.loc;
+                pingMs = t.pingMs;
+                if (!exitLoc.isEmpty()) {
+                    connectedName = NetUtil.countryFa(exitLoc)
+                            + (endpoint.isEmpty() ? "" : " · " + endpoint);
+                }
+                broadcast();
+            } catch (Exception ignored) {
+            }
+            try {
+                Thread.sleep(30000);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    private File aetherDir() {
+        File dir = new File(getFilesDir(), "aether");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private void wipeWarpIdentity() {
+        File[] files = aetherDir().listFiles();
+        if (files != null) {
+            for (File f : files) {
+                // Identity/config files only; the core recreates them.
+                if (f.isFile()) f.delete();
+            }
+        }
+        Log.i(TAG, "WARP identity wiped; a fresh key will be registered");
+    }
+
+    private void startAether(String mode, List<String> modeFlags,
+                             List<String> stageArgs, String psiphonRegion,
+                             int socksPort, int httpPort) throws Exception {
+        coreValidated = false;
+        innerValidated = false;
+        socksReady = false;
+        zeroCandidateScan = false;
+        coreExitCode = Integer.MIN_VALUE;
+        List<String> cmd = aetherCommand();
+        cmd.addAll(modeFlags);
+        // No forced -4: the core defaults to IPv4 and stages can add
+        // --dual; LML-VPN runs dual-stack.
+        cmd.add("--bind");
+        cmd.add("127.0.0.1:" + socksPort);
+        if (!"psiphon".equals(mode) && !"psiphon-warp".equals(mode)) {
+            cmd.add("--http-proxy");
+            cmd.add("127.0.0.1:" + httpPort);
+        }
+        // v2.8: near core defaults (30 s startup / 10 s validation).
+        // The old 120/25 made the core sit on a dead gateway long
+        // after UAC-style early-stop would have moved on.
+        cmd.add("--startup-secs");
+        cmd.add("45");
+        cmd.add("--validate-secs");
+        cmd.add("12");
+        cmd.add("--config");
+        cmd.add(new File(aetherDir(), "aether.toml").getAbsolutePath());
+        // Where the bundled psiphon-tunnel-core (libpsiphon.so) lives, and
+        // where Psiphon keeps its data (preserved across upgrades/new key).
+        cmd.add("--native-lib-dir");
+        cmd.add(getApplicationInfo().nativeLibraryDir);
+        cmd.add("--psiphon-dir");
+        cmd.add(new File(aetherDir(), "psiphon").getAbsolutePath());
+        if (psiphonRegion != null && !psiphonRegion.isEmpty()
+                && ScanPlan.usesPsiphonRegion(mode)) {
+            cmd.add("--psiphon-region");
+            cmd.add(psiphonRegion);
+        }
+        cmd.addAll(stageArgs);
+        logEvent("اجرای هسته: " + String.join(" ", cmd.subList(1, cmd.size())));
+        cmd.add("--stats");
+        cmd.add("--stats-secs");
+        cmd.add("30");
+        ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.directory(aetherDir());
+        pb.redirectErrorStream(true);
+        pb.environment().put("HOME", aetherDir().getAbsolutePath());
+        pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
+        aetherProcess = pb.start();
+        final java.lang.Process proc = aetherProcess;
+        new Thread(() -> pumpLog(proc), "aether-log").start();
+        Log.i(TAG, "aether started: " + cmd);
+    }
+
+    private synchronized void stopAetherOnly() {
+        if (aetherProcess != null) {
+            try {
+                aetherProcess.destroy();
+                if (!aetherProcess.waitFor(3, TimeUnit.SECONDS)) {
+                    aetherProcess.destroyForcibly();
+                    aetherProcess.waitFor(2, TimeUnit.SECONDS);
+                }
+            } catch (Exception ignored) {
+            }
+            aetherProcess = null;
+        }
+    }
+
+    private void pumpLog(java.lang.Process proc) {
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(
+                proc.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                lastLogLine = ScanPlan.maskLog(line);
+                logEvent(line);
+                Log.i(TAG, "aether: " + line);
+                synchronized (logLines) {
+                    logLines.addLast(line);
+                    while (logLines.size() > 14) logLines.removeFirst();
+                    StringBuilder sb = new StringBuilder();
+                    for (String l : logLines) sb.append(l).append('\n');
+                    logTail = sb.toString();
+                }
+                String lower = line.toLowerCase();
+                if (lower.contains("tunnel validated (end-to-end")
+                        || lower.contains("psiphon is ready")) coreValidated = true;
+                if (lower.contains("[inner]") && lower.contains("validated")) {
+                    innerValidated = true;
+                    coreValidated = true;
+                }
+                if (lower.contains("socks5 server listening")) socksReady = true;
+                if (ScanPlan.isZeroCandidateScan(line)) zeroCandidateScan = true;
+                // Remembered endpoint must be the gateway actually
+                // used (v2.8 --peer stage), not a scan candidate.
+                if (lower.contains("using cloudflare edge")
+                        || lower.contains("using forced peer")
+                        || (lower.contains("cached gateway")
+                            && lower.contains("still works"))) {
+                    Matcher m = IP_PORT.matcher(line);
+                    if (m.find()) {
+                        endpoint = m.group(1);
+                        endpointsSeen++;
+                    }
+                } else if (lower.contains("candidate ok")) {
+                    endpointsSeen++;
+                }
+                if (connecting) {
+                    String progress = ScanPlan.progressFa(line);
+                    if (progress != null) {
+                        setStatus(progress + (scanStageTotal > 0
+                                ? " (مرحله‌ی " + scanStageIndex + " از "
+                                + scanStageTotal + ")" : ""));
+                    } else {
+                        broadcast();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            coreExitCode = proc.exitValue();
+            logEvent("هسته‌ی Aether با کد " + coreExitCode + " متوقف شد");
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean aetherAlive() {
+        if (aetherProcess == null) return false;
+        try {
+            aetherProcess.exitValue();
+            return false;
+        } catch (IllegalThreadStateException e) {
+            return true;
+        }
+    }
+
+    private void startTun(String config, String sessionName) throws Exception {
+        Builder builder = new Builder();
+        builder.setSession(sessionName.isEmpty() ? "Hex Pro VPN" : sessionName);
+        builder.setMtu(ConfigBuilder.MTU);
+        builder.addAddress("172.19.0.1", 30);
+        builder.addRoute("0.0.0.0", 0);
+        try {
+            builder.addAddress("fdfe:dcba:9876::1", 126);
+            builder.addRoute("::", 0);
+        } catch (Exception ignored) {
+        }
+        builder.addDnsServer("1.1.1.1");
+        builder.addDnsServer("8.8.8.8");
+        builder.setBlocking(false);
+        try {
+            builder.addDisallowedApplication(getPackageName());
+        } catch (Exception ignored) {
+        }
+        tunInterface = builder.establish();
+        if (tunInterface == null) throw new Exception("ساخت رابط VPN انجام نشد");
+        int tunFd = tunInterface.detachFd();
+        tunInterface = null;
+        controller = Libv2ray.newCoreController(this);
+        controller.startLoop(config, tunFd);
+    }
+
+    private synchronized void stopCoresOnly() {
+        if (controller != null) {
+            try {
+                controller.stopLoop();
+            } catch (Throwable ignored) {
+            }
+            controller = null;
+        }
+        if (tunInterface != null) {
+            try {
+                tunInterface.close();
+            } catch (Exception ignored) {
+            }
+            tunInterface = null;
+        }
+        if (aetherProcess != null) {
+            try {
+                aetherProcess.destroy();
+                if (!aetherProcess.waitFor(3, TimeUnit.SECONDS)) {
+                    aetherProcess.destroyForcibly();
+                }
+            } catch (Exception ignored) {
+            }
+            aetherProcess = null;
+        }
+    }
+
+    private synchronized void stopAll() {
+        stopCoresOnly();
+        running = false;
+        connecting = false;
+        connectedName = "";
+        connectedSince = 0;
+        setStatus("قطع است");
+        broadcast();
+        stopForeground(true);
+    }
+
+    @Override
+    public void onRevoke() {
+        stopRequested = true;
+        stopAll();
+        stopSelf();
+        super.onRevoke();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopRequested = true;
+        stopAll();
+        super.onDestroy();
+    }
+
+    private void setStatus(String s) {
+        statusText = s;
+        broadcast();
+    }
+
+    private void broadcast() {
+        Intent i = new Intent(ACTION_STATE);
+        i.setPackage(getPackageName());
+        sendBroadcast(i);
+    }
+
+    private void startForegroundNotification(String text) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID, "Hex Pro VPN", NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(channel);
+        }
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent openPi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent stop = new Intent(this, VpnEngineService.class);
+        stop.setAction(ACTION_STOP);
+        PendingIntent stopPi = PendingIntent.getService(this, 1, stop,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? new Notification.Builder(this, CHANNEL_ID)
+                : new Notification.Builder(this);
+        Notification notif = b
+                .setContentTitle("Hex Pro VPN")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentIntent(openPi)
+                .setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "قطع اتصال", stopPi)
+                .build();
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, notif,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIF_ID, notif);
+        }
+    }
+
+    // CoreCallbackHandler
+    @Override
+    public long startup() {
+        return 0;
+    }
+
+    @Override
+    public long shutdown() {
+        return 0;
+    }
+
+    @Override
+    public long onEmitStatus(long code, String message) {
+        Log.i(TAG, "xray status " + code + ": " + message);
+        return 0;
+    }
+}

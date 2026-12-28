@@ -1,0 +1,4 @@
+QR code decoding uses ZXing core 3.5.3 (Apache License 2.0),
+bundled unmodified as libs/zxing-core-3.5.3.jar in the source tree.
+Project: https://github.com/zxing/zxing
+Full license text: ZXING-APACHE-2.0.txt in this folder.

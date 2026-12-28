@@ -1,0 +1,564 @@
+package ir.hamid.xrayvpn;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Multi-stage connection plan for the Aether-backed modes.
+ *
+ * Why stages: on heavily filtered networks (Iran in particular) a single
+ * attempt often fails for a transport-specific reason, not because WARP is
+ * unreachable: UDP/QUIC gets cut after a few packets, or the TLS ClientHello
+ * carrying a cloudflareclient.com SNI is reset. The Aether core already
+ * ships the countermeasures (--fragment fragments that ClientHello, --h2
+ * moves MASQUE onto TCP 443, --noize profiles reshape the WireGuard
+ * handshake, thorough/ironclad scans sweep wider); v2.0 simply never turned
+ * them on and gave registration+scan one fixed 120 s budget, so the scan
+ * was killed before it could finish. Each stage below turns on one more
+ * countermeasure and gets its own budget. Idea of staged fallback with a
+ * live progress path follows the approach of UAC SNI Spoofer for Android
+ * (https://github.com/Floxu1/UAC-SNI-Spoofer-Android, AGPL-3.0); no code
+ * was taken from it.
+ */
+public final class ScanPlan {
+
+    public static final class Stage {
+        public final String labelFa;
+        public final List<String> extraArgs;
+        public final long timeoutMs;
+
+        Stage(String labelFa, long timeoutMs, String... args) {
+            this.labelFa = labelFa;
+            this.timeoutMs = timeoutMs;
+            this.extraArgs = new ArrayList<>();
+            for (String a : args) extraArgs.add(a);
+        }
+    }
+
+    private ScanPlan() {
+    }
+
+    /** Auto ladder: a no-WARP-key path first, so the user connects even
+     *  when registration/endpoint scan is filtered on their network. */
+    public static java.util.List<String> autoOrder(boolean hasXrayProfile) {
+        return autoOrder(hasXrayProfile, "");
+    }
+
+    /**
+     * Auto ladder with per-network memory (v2.6): the engine that last
+     * connected on this network type (Wi-Fi vs mobile data) goes first.
+     * Real-phone evidence 2026-12-27: on Wi-Fi every engine connects,
+     * but on Irancell mobile data direct MASQUE scans find zero
+     * candidates (DPI) while Psiphon paths connect — so on that network
+     * auto should start with Psiphon instead of rescanning MASQUE for
+     * minutes. The rest of the ladder stays as fallback, unchanged.
+     */
+    public static java.util.List<String> autoOrder(boolean hasXrayProfile,
+                                                   String rememberedEngine) {
+        return autoOrder(hasXrayProfile, rememberedEngine, "");
+    }
+
+    /**
+     * Auto ladder by network type (v2.8). Evidence: on Irancell mobile
+     * data direct MASQUE/WireGuard scans find zero candidates while
+     * Psiphon-carrying paths connect (UAC PoW log 2026-12-28: MASQUE
+     * H2 ready ~5.9 s, Psiphon connected ~3.1 s later, ~9.1 s total).
+     * With no remembered engine, mobile data therefore starts with
+     * Psiphon-over-WARP instead of burning a direct scan first. On
+     * Wi-Fi/fixed, MASQUE H2 leads (LML-VPN order, idea only).
+     * A remembered engine still goes first on either.
+     */
+    public static java.util.List<String> autoOrder(boolean hasXrayProfile,
+                                                   String rememberedEngine,
+                                                   String netKey) {
+        java.util.List<String> order = new ArrayList<>();
+        if ("mobile".equals(netKey)) {
+            order.add("psiphon-warp");  // PoW: fastest proven on Irancell
+            order.add("psiphon");       // no key, no endpoint scan needed
+            order.add("warp-psiphon");  // register+scan out through Psiphon
+            order.add("masque");
+            order.add("warp");
+            order.add("aether");
+        } else {
+            order.add("masque");
+            order.add("psiphon");
+            order.add("warp");
+            order.add("warp-psiphon");
+            order.add("psiphon-warp");
+            order.add("aether");
+        }
+        if (hasXrayProfile) order.add("xray");
+        if (rememberedEngine != null && order.remove(rememberedEngine)) {
+            order.add(0, rememberedEngine);
+        }
+        return order;
+    }
+
+    /**
+     * First-pass cap for a user-chosen Psiphon country before falling
+     * back to auto region (v2.8). UAC tries the remembered country
+     * ~10 s then any; v2.6 waited 75/110 s. Auto mode caps hard
+     * (15 s Psiphon-only, 30 s chained incl. the MASQUE leg); manual
+     * keeps a longer window since the user picked that engine/country.
+     */
+    public static long regionFirstPassCapMs(String mode, boolean auto) {
+        boolean chained = !"psiphon".equals(mode);
+        if (auto) return chained ? 30000 : 15000;
+        return chained ? 75000 : 45000;
+    }
+
+    /** A remembered gateway we may dial directly with --peer:
+     *  IPv4:port or [IPv6]:port, nothing else. */
+    public static boolean isValidPeer(String peer) {
+        if (peer == null) return false;
+        String p = peer.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "^(?:\\d{1,3}(?:\\.\\d{1,3}){3}|\\[[0-9a-fA-F:]+\\]):(\\d{2,5})$")
+                .matcher(p);
+        if (!m.matches()) return false;
+        int port = Integer.parseInt(m.group(1));
+        return port > 0 && port <= 65535;
+    }
+
+    /**
+     * Short first stage dialling the remembered clean gateway
+     * directly (--peer skips scanning entirely in the core), or null
+     * when the mode/peer does not apply. UAC reuses its saved clean
+     * IPv6 gateway and reconnects in ~5.7 s; the core's own
+     * quick-reconnect ring can otherwise verify up to 8 cached
+     * gateways sequentially at 5 s each before scanning.
+     */
+    public static Stage peerStage(String mode, String peer) {
+        if (!isValidPeer(peer)) return null;
+        String p = peer.trim();
+        switch (mode) {
+            case "masque":
+                return new Stage("اتصال مستقیم به endpoint ذخیره‌شده",
+                        15000, "--scan", "turbo", "--quick-reconnect",
+                        "--h2", "--dual", "--noize", "firewall",
+                        "--peer", p);
+            case "psiphon-warp":
+                return new Stage("سایفون روی وارپ — endpoint ذخیره‌شده",
+                        30000, "--scan", "turbo", "--quick-reconnect",
+                        "--h2", "--dual", "--noize", "firewall",
+                        "--peer", p);
+            case "warp":
+                return new Stage("اتصال مستقیم به endpoint ذخیره‌شده",
+                        20000, "--scan", "turbo", "--quick-reconnect",
+                        "--dual", "--peer", p);
+            default:
+                return null;
+        }
+    }
+
+    /** Persian label for a network-type key (wifi|mobile|fixed|other). */
+    public static String networkLabelFa(String netKey) {
+        switch (netKey == null ? "" : netKey) {
+            case "wifi": return "وای‌فای";
+            case "mobile": return "داده‌ی موبایل";
+            case "fixed": return "شبکه‌ی ثابت";
+            default: return "این شبکه";
+        }
+    }
+
+    /** Diagnostics report header with the real, dynamic app version. */
+    public static String diagnosticsHeader(String versionName) {
+        String v = versionName == null ? "" : versionName.trim();
+        return "گزارش تشخیص خودکار Hex Pro VPN" + (v.isEmpty() ? "" : " " + v);
+    }
+
+    /**
+     * True when a core log line says a full endpoint scan finished with
+     * ZERO usable candidates. The core then loops "rescanning shortly"
+     * with the same scan forever, so the app must end the stage itself
+     * and move to the next stage/engine instead of waiting out the
+     * stage budget (v2.5 auto burned ~5 minutes this way on Irancell).
+     */
+    public static boolean isZeroCandidateScan(String line) {
+        if (line == null) return false;
+        String l = line.toLowerCase();
+        return l.contains("scan deadline reached with no")
+                || l.contains("no clean endpoint")
+                || (l.contains("no usable") && l.contains("rescanning"));
+    }
+
+    /**
+     * The core's own scan deadline per mode/scan (Aether v2.5.0
+     * prober.rs / wg_prober.rs strategy tables; there is no CLI flag
+     * to change it). App stage budgets must exceed this plus tunnel
+     * validation time, or a scan that would have selected a candidate
+     * at its deadline is killed first. Note thorough has
+     * target_successes=0 in the core: it never exits early, it always
+     * runs the full deadline (WG 250 s, MASQUE 300 s).
+     */
+    public static long scanDeadlineMs(String mode, String scan) {
+        boolean wg = "warp".equals(mode);
+        switch (scan == null ? "" : scan) {
+            case "turbo": return wg ? 30000 : 45000;
+            case "thorough": return wg ? 250000 : 300000;
+            case "verified": return 60000;
+            case "ironclad": return 180000;
+            default: return wg ? 80000 : 120000; // balanced
+        }
+    }
+
+    /** Stage budget: core scan deadline + validation margin. */
+    private static long budget(String mode, String scan, long marginMs) {
+        return scanDeadlineMs(mode, scan) + marginMs;
+    }
+
+    /** Cap a user scan choice for a stage that must select quickly:
+     *  thorough/ironclad never exit early in the core. */
+    private static String quickScan(String userScan, String replacement) {
+        return ("thorough".equals(userScan) || "ironclad".equals(userScan))
+                ? replacement : userScan;
+    }
+
+    /**
+     * A generated-config rejection (e.g. Xray refusing the shared SOCKS
+     * chain config) will fail identically for every chained engine, so the
+     * auto ladder must stop instead of burning minutes per engine.
+     */
+    public static boolean isFatalConfigError(String message) {
+        if (message == null) return false;
+        String m = message.toLowerCase();
+        return m.contains("config error") || m.contains("failed to parse json config")
+                || m.contains("failed to build outbound") || m.contains("failed to build inbound")
+                || m.contains("has been removed and migrated");
+    }
+
+    /**
+     * Psiphon exit-country choices {code, Persian label}; "" = auto.
+     * Codes are ISO 3166-1 alpha-2, passed as --psiphon-region; the
+     * Aether core uppercases and validates them (2 letters) and sets
+     * Psiphon's EgressRegion. All eight are in the egress list the
+     * core logged on the contact's phone (AT AU BE CA CH CZ DE DK ES
+     * FR GB IE IN IT JP LT NL NO PL RO RS SE SG US). US/CA/FR/SE/CH
+     * have fewer Psiphon servers, so a chosen region can take long or
+     * fail while auto connects — the service falls back to auto once
+     * (v2.6) instead of hanging on the region.
+     */
+    public static String[][] psiphonRegions() {
+        return new String[][]{
+                {"", "خودکار (بهترین کشور موجود)"},
+                {"DE", "آلمان"}, {"GB", "بریتانیا"}, {"NL", "هلند"},
+                {"US", "آمریکا"}, {"CA", "کانادا"}, {"FR", "فرانسه"},
+                {"SE", "سوئد"}, {"CH", "سوئیس"},
+        };
+    }
+
+    /** Persian label for a Psiphon region code ("" = auto). */
+    public static String regionLabelFa(String code) {
+        for (String[] r : psiphonRegions()) {
+            if (r[0].equals(code == null ? "" : code)) return r[1];
+        }
+        return code == null ? "" : code;
+    }
+
+    /** Modes whose traffic exits through Psiphon (region applies). */
+    public static boolean usesPsiphonRegion(String mode) {
+        return "psiphon".equals(mode) || "psiphon-warp".equals(mode)
+                || "warp-psiphon".equals(mode);
+    }
+
+    /** Modes that need a registered WARP identity before connecting. */
+    public static boolean needsIdentity(String mode) {
+        return !"psiphon".equals(mode) && !"xray".equals(mode);
+    }
+
+    /** Which identity --register should provision before scanning. */
+    public static String registerTarget(String mode) {
+        switch (mode) {
+            case "warp": return "wg";
+            case "aether": return "gool";
+            case "psiphon": return "";
+            default: return "masque";
+        }
+    }
+
+    /** Identity file the core writes for a mode, beside the base config. */
+    public static String identityFile(String mode) {
+        switch (mode) {
+            // Core identity_path(): WireGuard identity is the base file
+            // itself; MASQUE is <base>-masque, gool <base>-masque-gool.
+            // (v2.2 looked for aether-wg.toml, which never exists, so the
+            // WireGuard identity check re-registered on every connect.)
+            case "warp": return "aether.toml";
+            case "aether": return "aether-masque-gool.toml";
+            default: return "aether-masque.toml";
+        }
+    }
+
+    /**
+     * Stages for one mode. A manually chosen engine gets the full
+     * ladder (thorough/ironclad stay available there and via an
+     * explicit full-scan choice). In auto mode (v2.6) each direct-scan
+     * engine gets ONE short stage: on a zero-candidate network (e.g.
+     * Irancell DPI) auto must fall through to the Psiphon paths in
+     * well under a minute instead of rescanning MASQUE QUIC/ironclad
+     * for ~5 minutes, and a zero-candidate scan ends the stage at
+     * once (isZeroCandidateScan). Stage budgets exceed the core's own
+     * scan deadline + validation margin (scanDeadlineMs); several
+     * v2.5 budgets were shorter than the core deadline, so thorough
+     * stages could never select a candidate before being killed.
+     */
+    public static List<Stage> stages(String mode, String scan, boolean rescan,
+                                     boolean autoChain) {
+        String userScan = scan == null || scan.isEmpty() ? "balanced" : scan;
+        List<Stage> all = new ArrayList<>();
+        String quick = rescan ? "--no-quick-reconnect" : "--quick-reconnect";
+        if (autoChain) {
+            switch (mode) {
+                case "psiphon":
+                    all.add(new Stage("اتصال سایفون (بدون کلید وارپ)", 90000));
+                    all.add(new Stage("سایفون از مسیر CDN (meek)", 150000,
+                            "--psiphon-mode", "cdn"));
+                    break;
+                case "warp-psiphon":
+                    // Psiphon must connect first, then the MASQUE scan
+                    // rides through it. No fragment: the H2 leg runs
+                    // inside Psiphon, nothing to fragment against.
+                    all.add(new Stage("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون",
+                            150000, "--scan", "turbo", quick, "--h2", "--dual"));
+                    break;
+                case "psiphon-warp":
+                    // Fast path first (v2.8, UAC PoW evidence): plain
+                    // MASQUE H2, dual-stack (UAC won on IPv6), turbo
+                    // early-stop scan, core-default firewall noize, NO
+                    // fragmentation. Fragment+gfw stays as fallback.
+                    all.add(new Stage("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)",
+                            45000, "--scan", "turbo", quick, "--h2", "--dual",
+                            "--noize", "firewall"));
+                    all.add(new Stage("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت",
+                            75000, "--scan", "turbo", quick, "--fragment", "--h2",
+                            "--dual", "--noize", "gfw"));
+                    break;
+                case "warp":
+                    String ws = quickScan(userScan, "balanced");
+                    all.add(new Stage("اتصال با endpoint ذخیره‌شده یا اسکن " + scanFa(ws),
+                            budget("warp", ws, 40000), "--scan", ws, quick, "--dual"));
+                    break;
+                case "aether":
+                    all.add(new Stage("اتصال gool با اسکن سریع",
+                            75000, "--scan", "turbo", quick, "--dual"));
+                    break;
+                default: // masque: fast plain H2 first, fragment fallback
+                    all.add(new Stage("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع",
+                            30000, "--scan", "turbo", quick,
+                            "--h2", "--dual", "--noize", "firewall"));
+                    all.add(new Stage("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع",
+                            60000, "--scan", "turbo", quick,
+                            "--fragment", "--h2", "--dual", "--noize", "gfw"));
+                    break;
+            }
+            return all;
+        }
+        switch (mode) {
+            case "warp": {
+                // WG thorough in the core has target_successes=0 and a
+                // 250 s deadline: it finds candidates but never selects
+                // one early. Lead with a scan that selects (verified:
+                // target 6, 60 s), keep thorough as the wide fallback
+                // with a budget that actually lets it finish.
+                String first = quickScan(userScan, "verified");
+                all.add(new Stage("اتصال با endpoint ذخیره‌شده یا اسکن " + scanFa(first),
+                        budget("warp", first, 40000), "--scan", first, quick, "--fragment"));
+                all.add(new Stage("اسکن کامل با پوشش WireGuard قوی‌تر (gfw)",
+                        budget("warp", "thorough", 40000), "--scan", "thorough",
+                        "--no-quick-reconnect", "--fragment", "--noize", "gfw"));
+                all.add(new Stage("اسکن تأییدی ironclad با پوشش حداکثری",
+                        budget("warp", "ironclad", 40000), "--scan", "ironclad",
+                        "--no-quick-reconnect", "--fragment", "--noize", "aggressive"));
+                break;
+            }
+            case "aether": {
+                String first = quickScan(userScan, "balanced");
+                all.add(new Stage("اتصال gool با اسکن " + scanFa(first),
+                        budget("aether", first, 40000), "--scan", first, quick, "--fragment"));
+                all.add(new Stage("gool روی HTTP/2 (TCP) با فرگمنت و پوشش gfw",
+                        budget("aether", "balanced", 60000), "--scan", "balanced",
+                        "--no-quick-reconnect", "--fragment", "--h2", "--noize", "gfw"));
+                all.add(new Stage("gool با اسکن ironclad و پوشش حداکثری",
+                        budget("aether", "ironclad", 60000), "--scan", "ironclad",
+                        "--no-quick-reconnect", "--fragment", "--noize", "aggressive"));
+                break;
+            }
+            case "psiphon":
+                // Psiphon alone: no WARP key, no endpoint scan. Stage 2
+                // restricts to CDN-fronted meek for networks blocking rest.
+                all.add(new Stage("اتصال سایفون (بدون کلید وارپ)", 150000));
+                all.add(new Stage("سایفون از مسیر CDN (meek)", 210000,
+                        "--psiphon-mode", "cdn"));
+                break;
+            case "psiphon-warp": {
+                // Psiphon over WARP (PoW, like UAC): MASQUE HTTP/2 base,
+                // Psiphon carried inside it.
+                String first = quickScan(userScan, "balanced");
+                all.add(new Stage("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)",
+                        45000, "--scan", "turbo", quick, "--h2", "--dual",
+                        "--noize", "firewall"));
+                all.add(new Stage("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت",
+                        budget("psiphon-warp", first, 60000), "--scan", first, quick,
+                        "--fragment", "--h2", "--dual", "--noize", "gfw"));
+                all.add(new Stage("سایفون روی وارپ — اسکن کامل ironclad",
+                        budget("psiphon-warp", "ironclad", 60000), "--scan", "ironclad",
+                        "--no-quick-reconnect", "--fragment", "--h2",
+                        "--noize", "aggressive"));
+                break;
+            }
+            case "warp-psiphon": {
+                // WARP over Psiphon (reverse): registration and the MASQUE
+                // HTTP/2 dial go out through Psiphon, so a filtered
+                // registration API / endpoint scan is bypassed.
+                String first = quickScan(userScan, "balanced");
+                all.add(new Stage("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون",
+                        budget("warp-psiphon", first, 90000), "--scan", first, quick,
+                        "--fragment", "--h2"));
+                all.add(new Stage("وارپ روی سایفون — اسکن کامل از مسیر سایفون",
+                        budget("warp-psiphon", "thorough", 60000), "--scan", "thorough",
+                        "--no-quick-reconnect", "--fragment", "--h2", "--noize", "gfw"));
+                break;
+            }
+            default: { // masque
+                // LML-VPN order: MASQUE over HTTP/2 (TCP 443) first — on
+                // filtered networks UDP/QUIC is cut first — with turbo
+                // scan + gfw noize; then HTTP/3; then a wide ironclad
+                // sweep over both IP families.
+                String second = quickScan(userScan, "balanced");
+                all.add(new Stage("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع",
+                        45000, "--scan", "turbo", quick,
+                        "--h2", "--dual", "--noize", "firewall"));
+                all.add(new Stage("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع",
+                        90000, "--scan", "turbo", quick,
+                        "--fragment", "--h2", "--dual", "--noize", "gfw"));
+                all.add(new Stage("MASQUE روی HTTP/3 (QUIC) با اسکن " + scanFa(second),
+                        budget("masque", second, 40000), "--scan", second,
+                        "--no-quick-reconnect", "--fragment", "--noize", "gfw"));
+                all.add(new Stage("MASQUE HTTP/2 با اسکن تأییدی ironclad (IPv4+IPv6)",
+                        budget("masque", "ironclad", 60000), "--scan", "ironclad",
+                        "--no-quick-reconnect", "--fragment", "--h2",
+                        "--noize", "aggressive", "--dual"));
+                break;
+            }
+        }
+        return all;
+    }
+
+    public static String scanFa(String scan) {
+        switch (scan == null ? "" : scan) {
+            case "turbo": return "سریع";
+            case "thorough": return "کامل";
+            case "verified": return "تأییدشده";
+            case "ironclad": return "ironclad";
+            default: return "متعادل";
+        }
+    }
+
+    /** Turn a raw core log line into a short Persian progress label, or null. */
+    public static String progressFa(String line) {
+        if (line == null) return null;
+        String l = line.toLowerCase();
+        if (l.contains("psiphon")) {
+            if (l.contains("tunnel") && (l.contains("established")
+                    || l.contains("ready") || l.contains("connected"))) {
+                return "تونل سایفون برقرار شد؛ بررسی خروجی…";
+            }
+            return "در حال اتصال سایفون…";
+        }
+        if (l.contains("register") || l.contains("provision") || l.contains("enroll")
+                || l.contains("identity")) {
+            return "ساخت کلید و ثبت دستگاه WARP…";
+        }
+        if (l.contains("verifying cached gateway") || l.contains("retrying last known-good")
+                || l.contains("cached gateway")) {
+            return "بررسی endpoint ذخیره‌شده‌ی قبلی…";
+        }
+        if (l.contains("no usable warp endpoint") || l.contains("rescanning")) {
+            return "endpoint قبلی جواب نداد؛ اسکن دوباره…";
+        }
+        if (l.contains("scanning") || l.contains("hunting") || l.contains("scan")) {
+            return "اسکن endpointهای WARP و انتخاب کمترین پینگ…";
+        }
+        if (l.contains("using cloudflare edge") || l.contains("establishing")
+                || l.contains("ready") || l.contains("established")) {
+            return "تونل در حال برقراری است؛ بررسی خروجی…";
+        }
+        if (l.contains("reconnect")) {
+            return "اتصال دوباره به تونل…";
+        }
+        return null;
+    }
+
+    /**
+     * Classify a failure from the core's last log lines into a precise,
+     * actionable Persian message.
+     */
+    public static String explainFailure(String modeLabel, String logTail) {
+        String l = logTail == null ? "" : logTail.toLowerCase();
+        if (l.contains("exec format") || l.contains("cannot execute")
+                || l.contains("permission denied") || l.contains("libaether")
+                || l.contains("core exited") || l.contains("هسته متوقف")) {
+            return "هسته‌ی اتصال روی این گوشی همان اول اجرا نشد یا متوقف شد. "
+                    + "اپ را یک بار حذف و دوباره نصب کن؛ اگر باز هم شد، از تب «لاگ» "
+                    + "«تشخیص خودکار» را بزن و گزارشش را بفرست.";
+        }
+        if (l.contains("address already in use") || l.contains("bind")) {
+            return "پورت محلی هسته درگیر بود؛ نسخه‌ی جدید پورت آزاد انتخاب می‌کند. "
+                    + "اپ‌های VPN دیگر را ببند و دوباره تلاش کن.";
+        }
+        if (l.contains("psiphon")) {
+            if (l.contains("tunnel") && (l.contains("established")
+                    || l.contains("ready") || l.contains("connected"))) {
+                return "تونل سایفون برقرار شد؛ بررسی خروجی…";
+            }
+            return "در حال اتصال سایفون…";
+        }
+        if (l.contains("register") || l.contains("provision") || l.contains("enroll")
+                || l.contains("api.cloudflare") || l.contains("cloudflareclient")) {
+            return "ساخت کلید و ثبت دستگاه WARP کامل نشد؛ مسیر رسیدن به سرور ثبت "
+                    + "کلادفلر روی این شبکه بسته یا کند است. اینترنت را عوض کن "
+                    + "(وای‌فای/داده) و دوباره تلاش کن؛ موتور «سایفون» به کلید وارپ "
+                    + "نیاز ندارد و موتور «وارپ روی سایفون» ثبت را از مسیر سایفون "
+                    + "انجام می‌دهد.";
+        }
+        if (l.contains("no usable warp endpoint") || l.contains("no endpoint")
+                || l.contains("scan")) {
+            return "هیچ endpoint سالمی برای " + modeLabel + " روی این شبکه پیدا نشد؛ "
+                    + "احتمالاً UDP و مسیرهای WARP روی این اپراتور بسته‌اند. "
+                    + "حالت اسکن «کامل» و موتور MASQUE (که روی TCP هم تلاش می‌کند) "
+                    + "را امتحان کن یا شبکه را عوض کن.";
+        }
+        if (l.contains("psiphon") && (l.contains("not found")
+                || l.contains("no such") || l.contains("needs the"))) {
+            return "باینری سایفون داخل اپ پیدا نشد. اپ را یک بار حذف و دوباره "
+                    + "نصب کن تا فایل‌های هسته سالم استخراج شوند.";
+        }
+        if (l.contains("psiphon")) {
+            return "اتصال سایفون روی این شبکه برقرار نشد. شبکه را عوض کن "
+                    + "(وای‌فای/داده) یا کشور خروجی سایفون را روی «خودکار» بگذار "
+                    + "و دوباره تلاش کن؛ لاگ عیب‌یابی را هم می‌توانی بفرستی.";
+        }
+        if (l.contains("permission") || l.contains("exec") || l.contains("no such file")) {
+            return "هسته‌ی اتصال روی این گوشی اجرا نشد. اپ را یک بار حذف و دوباره "
+                    + "نصب کن تا فایل‌های هسته سالم استخراج شوند.";
+        }
+        return "اتصال " + modeLabel + " برقرار نشد. اسکن مجدد را بزن؛ اگر روی این "
+                + "شبکه باز هم نشد، موتور دیگری یا شبکه‌ی دیگری را امتحان کن.";
+    }
+
+    /**
+     * Mask anything credential-shaped before a log line is shown/shared:
+     * private keys, tokens, UUIDs and long base64 blobs. IPs, endpoints,
+     * stage names and error text stay readable for diagnosis.
+     */
+    public static String maskLog(String line) {
+        if (line == null) return "";
+        String out = line;
+        out = out.replaceAll("(?i)(private[_-]?key|secret|token|password|authorization)"
+                + "(\\s*[:=]\\s*)\\S+", "$1$2***");
+        out = out.replaceAll("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                + "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "***-uuid-***");
+        out = out.replaceAll("[A-Za-z0-9+/=_-]{40,}", "***");
+        return out;
+    }
+}

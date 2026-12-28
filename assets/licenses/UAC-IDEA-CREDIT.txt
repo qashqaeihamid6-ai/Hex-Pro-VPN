@@ -1,0 +1,10 @@
+Idea credit (no code taken)
+
+The staged connection fallback and live connection-path progress in
+Hamid VPN Pro 2.1 were inspired by the approach of UAC SNI Spoofer for
+Android by Floxu1, licensed under AGPL-3.0:
+https://github.com/Floxu1/UAC-SNI-Spoofer-Android
+
+No source code, assets, or binaries from that project are included in
+this app. The Aether core (AGPL-3.0) and Xray core (MPL-2.0) notices are
+in this directory and in the app's guide tab.
