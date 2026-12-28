@@ -115,6 +115,7 @@ public final class I18n {
         EN_TABLE.put("اتصال سایفون روی این شبکه برقرار نشد. شبکه را عوض کن ", "Psiphon connection failed on this network. Change network ");
         EN_TABLE.put("اتصال لغو شد", "Connection cancelled");
         EN_TABLE.put("اتصال مستقیم به endpoint ذخیره‌شده", "Direct connection to saved endpoint");
+        EN_TABLE.put("اتصال مستقیم به endpoint شناخته‌شده", "Direct connection to known-good endpoint");
         EN_TABLE.put("اتصال ناموفق", "Connection failed");
         EN_TABLE.put("اجازه‌ی VPN داده نشد", "VPN permission was not granted");
         EN_TABLE.put("اجازه‌ی دوربین داده نشد؛ برای اسکن QR از تنظیمات ", "Camera permission was not granted; to scan QR, enable the ");

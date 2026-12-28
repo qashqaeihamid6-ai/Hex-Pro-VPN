@@ -151,6 +151,30 @@ public final class ScanPlan {
         }
     }
 
+    /**
+     * Known-good MASQUE gateways from field intel 2026-12-28 (MCI /
+     * Hamrah-e Aval): H3 opener STUN answered on 162.159.198.2 and
+     * 162.159.199.1 and IPv6 2606:4700:103::1/::2; ports in use
+     * 8095/1701/4500/4443/8443/500/443. Dialled directly (--peer,
+     * H2/TCP 443) on mobile data when no remembered endpoint exists,
+     * short caps so a dead one costs seconds. Per-network method
+     * ranking idea: MLM VPN (ideas only, see licenses).
+     */
+    public static java.util.List<Stage> knownGoodPeerStages(String mode) {
+        java.util.List<Stage> out = new ArrayList<>();
+        if (!"masque".equals(mode) && !"psiphon-warp".equals(mode)) return out;
+        String[] peers = {"162.159.198.2:443", "[2606:4700:103::1]:443",
+                "162.159.199.1:443"};
+        for (String peer : peers) {
+            out.add(new Stage(I18n.t("اتصال مستقیم به endpoint شناخته‌شده"),
+                    "psiphon-warp".equals(mode) ? 20000 : 12000,
+                    "--scan", "turbo", "--no-quick-reconnect",
+                    "--h2", "--dual", "--noize", "firewall",
+                    "--peer", peer));
+        }
+        return out;
+    }
+
     /** Persian label for a network-type key (wifi|mobile|fixed|other). */
     public static String networkLabelFa(String netKey) {
         switch (netKey == null ? "" : netKey) {
@@ -310,14 +334,22 @@ public final class ScanPlan {
         if (autoChain) {
             switch (mode) {
                 case "psiphon":
-                    all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"), 60000));
+                    // v3.0: fronted-meek-first overlay + Iran CDN sets;
+                    // auto-shape first, CDN-only second, both capped so
+                    // auto falls through instead of hanging 60 s once.
+                    all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"),
+                            45000, "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
+                    all.add(new Stage(I18n.t("سایفون از مسیر CDN (meek)"),
+                            45000, "--psiphon-mode", "cdn",
+                            "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                     break;
                 case "warp-psiphon":
                     // Psiphon must connect first, then the MASQUE scan
                     // rides through it. No fragment: the H2 leg runs
                     // inside Psiphon, nothing to fragment against.
                     all.add(new Stage(I18n.t("وارپ روی سایفون — ثبت و اسکن از مسیر سایفون"),
-                            150000, "--scan", "turbo", quick, "--h2", "--dual"));
+                            150000, "--scan", "turbo", quick, "--h2", "--dual",
+                            "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                     break;
                 case "psiphon-warp":
                     // Fast path first (v2.8, UAC PoW evidence): plain
@@ -326,7 +358,8 @@ public final class ScanPlan {
                     // fragmentation. Fragment+gfw stays as fallback.
                     all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
                             45000, "--scan", "turbo", quick, "--h2", "--dual",
-                            "--noize", "firewall"));
+                            "--noize", "firewall",
+                            "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                     all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
                             75000, "--scan", "turbo", "--no-quick-reconnect", "--fragment", "--h2",
                             "--dual", "--noize", "gfw"));
@@ -348,9 +381,13 @@ public final class ScanPlan {
                             45000, "--scan", "turbo", "--no-quick-reconnect",
                             "--fragment", "--h2", "--dual", "--noize", "gfw"));
                     all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
-                            45000, "--scan", "turbo", "--no-quick-reconnect",
+                            30000, "--scan", "turbo", "--no-quick-reconnect",
                             "--h2", "--dual", "--noize", "firewall",
                             "--masque-sni", "ws.chatgpt.com"));
+                    all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
+                            30000, "--scan", "turbo", "--no-quick-reconnect",
+                            "--h2", "--dual", "--noize", "firewall",
+                            "--masque-sni", "www.chess.com"));
                     break;
             }
             return all;
@@ -388,9 +425,11 @@ public final class ScanPlan {
             case "psiphon":
                 // Psiphon alone: no WARP key, no endpoint scan. Stage 2
                 // restricts to CDN-fronted meek for networks blocking rest.
-                all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"), 150000));
-                all.add(new Stage(I18n.t("سایفون از مسیر CDN (meek)"), 210000,
-                        "--psiphon-mode", "cdn"));
+                all.add(new Stage(I18n.t("اتصال سایفون (بدون کلید وارپ)"),
+                        90000, "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
+                all.add(new Stage(I18n.t("سایفون از مسیر CDN (meek)"), 120000,
+                        "--psiphon-mode", "cdn",
+                        "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                 break;
             case "psiphon-warp": {
                 // Psiphon over WARP (PoW, like UAC): MASQUE HTTP/2 base,
@@ -398,7 +437,8 @@ public final class ScanPlan {
                 String first = quickScan(userScan, "balanced");
                 all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
                         45000, "--scan", "turbo", quick, "--h2", "--dual",
-                        "--noize", "firewall"));
+                        "--noize", "firewall",
+                        "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                 all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
                         budget("psiphon-warp", first, 60000), "--scan", first, "--no-quick-reconnect",
                         "--fragment", "--h2", "--dual", "--noize", "gfw"));
@@ -437,6 +477,10 @@ public final class ScanPlan {
                         60000, "--scan", "turbo", "--no-quick-reconnect",
                         "--h2", "--dual", "--noize", "firewall",
                         "--masque-sni", "ws.chatgpt.com"));
+                all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
+                        60000, "--scan", "turbo", "--no-quick-reconnect",
+                        "--h2", "--dual", "--noize", "firewall",
+                        "--masque-sni", "www.chess.com"));
                 all.add(new Stage(I18n.t("MASQUE روی HTTP/3 (QUIC) با اسکن ") + scanFa(second),
                         budget("masque", second, 40000), "--scan", second,
                         "--no-quick-reconnect", "--fragment", "--noize", "gfw"));

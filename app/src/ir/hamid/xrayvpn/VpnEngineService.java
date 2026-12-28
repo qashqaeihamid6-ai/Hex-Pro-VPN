@@ -217,7 +217,8 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 try {
                     startMode(mode, link, name, scan, rescan, "auto".equals(engine),
                             psiphonRegion,
-                            mode.equals(rememberedEngine) ? rememberedEndpoint : "");
+                            mode.equals(rememberedEngine) ? rememberedEndpoint : "",
+                            netKey);
                     failure = null;
                     break;
                 } catch (Exception e) {
@@ -280,7 +281,8 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
 
     private void startMode(String mode, String link, String name,
                            String scan, boolean rescan, boolean strict,
-                           String psiphonRegion, String rememberedEndpoint)
+                           String psiphonRegion, String rememberedEndpoint,
+                           String netKey)
             throws Exception {
         engineKey = mode;
         endpoint = "";
@@ -366,6 +368,12 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 stages.add(0, peer);
                 logEvent(I18n.t("endpoint ذخیره‌شده‌ی این شبکه اول امتحان می‌شود: ")
                         + rememberedEndpoint);
+            } else if ("mobile".equals(netKey)) {
+                // v3.0 field intel (MCI): known-good MASQUE gateways
+                // dialled directly before scanning on mobile data.
+                java.util.List<ScanPlan.Stage> known =
+                        ScanPlan.knownGoodPeerStages(mode);
+                stages.addAll(0, known);
             }
         }
         Exception stageFailure = runStages(mode, modeFlags, stages, psiphonRegion,
@@ -537,6 +545,13 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 cmd.add(new File(aetherDir(), "psiphon").getAbsolutePath());
                 if ("warp-psiphon".equals(mode)) {
                     cmd.add("--psiphon-reverse");
+                    File overlay = writePsiphonOverlay(mode);
+                    if (overlay != null) {
+                        cmd.add("--psiphon-config");
+                        cmd.add(overlay.getAbsolutePath());
+                    }
+                    cmd.add("--psiphon-cdn-sets");
+                    cmd.add(PsiphonConfig.CDN_SETS);
                 } else if (attempt == 2) {
                     cmd.add("--api-address");
                     cmd.add("162.159.137.105");
@@ -660,6 +675,21 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         Log.i(TAG, "WARP identity wiped; a fresh key will be registered");
     }
 
+    /** v3.0 Psiphon speed overlay file (signature key so discovered
+     *  servers persist + fronted-meek-first initial phase). */
+    private File writePsiphonOverlay(String mode) {
+        try {
+            File overlay = new File(aetherDir(), "psiphon-overlay.json");
+            java.io.FileWriter w = new java.io.FileWriter(overlay);
+            w.write(PsiphonConfig.overlayJson(mode));
+            w.close();
+            return overlay;
+        } catch (Exception e) {
+            Log.w(TAG, "psiphon overlay write failed", e);
+            return null;
+        }
+    }
+
     private void startAether(String mode, List<String> modeFlags,
                              List<String> stageArgs, String psiphonRegion,
                              int socksPort, int httpPort) throws Exception {
@@ -697,6 +727,13 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 && ScanPlan.usesPsiphonRegion(mode)) {
             cmd.add("--psiphon-region");
             cmd.add(psiphonRegion);
+        }
+        if (PsiphonConfig.usesPsiphon(mode)) {
+            File overlay = writePsiphonOverlay(mode);
+            if (overlay != null) {
+                cmd.add("--psiphon-config");
+                cmd.add(overlay.getAbsolutePath());
+            }
         }
         cmd.addAll(stageArgs);
         logEvent(I18n.t("اجرای هسته: ") + String.join(" ", cmd.subList(1, cmd.size())));

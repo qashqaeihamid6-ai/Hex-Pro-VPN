@@ -1,0 +1,14 @@
+Per-network method ranking idea credit
+======================================
+
+The idea of ranking/remembering which connection method works on a
+given network (and trying known-good endpoints first on mobile
+data) was inspired by MLM VPN (https://github.com/mlmvpn/mlmvpn_android),
+licensed GPL-3.0 with attribution. No code, lists, engines or design
+were taken from that project; Hex Pro VPN keeps its own identity,
+scope and implementation. Only the general method-ranking idea.
+
+Psiphon server-entry signature public key: public half of Psiphon's
+signing key, as published in independent open-source clients
+(WhiteAestherMobile, MSN-GUARD). It verifies Psiphon-signed server
+entries; it is not a credential.
