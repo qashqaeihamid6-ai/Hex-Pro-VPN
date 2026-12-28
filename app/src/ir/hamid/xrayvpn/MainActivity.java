@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
     // v2.9: Persian (default, RTL) or English (LTR). I18n.EN is set in
     // App.onCreate from the "lang" preference before any view exists.
     static int dir() {
-        return I18n.EN ? View.LAYOUT_DIRECTION_LTR : dir();
+        return I18n.EN ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL;
     }
 
     static int textDir() {
@@ -121,12 +121,12 @@ public class MainActivity extends Activity {
 
     /** Forward chevron: points to the end side in the current direction. */
     static int chevFwd() {
-        return I18n.EN ? IconView.CHEV_R : chevFwd();
+        return I18n.EN ? IconView.CHEV_R : IconView.CHEV_L;
     }
 
     /** Back chevron: points to the start side in the current direction. */
     static int chevBack() {
-        return I18n.EN ? chevFwd() : IconView.CHEV_R;
+        return I18n.EN ? IconView.CHEV_L : IconView.CHEV_R;
     }
 
     private String engine() {

@@ -43,8 +43,8 @@ mkdir -p "$HOME/workspace/your_files"
 # Same keystore as v1 so this installs as an upgrade over HamidXrayVPN.
 "$BT/apksigner" sign --ks build.keystore --ks-pass pass:$KEYSTORE_PASS \
   --key-pass pass:$KEYSTORE_PASS \
-  --out "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.apk" build/aligned.apk
-"$BT/apksigner" verify --verbose "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.apk"
-"$BT/aapt2" dump badging "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.apk" | head -8
-ls -lh "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.apk"
+  --out "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.1.apk" build/aligned.apk
+"$BT/apksigner" verify --verbose "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.1.apk"
+"$BT/aapt2" dump badging "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.1.apk" | head -8
+ls -lh "$HOME/workspace/your_files/HamidVPN-Pro-v2.9.1.apk"
 echo BUILD_DONE
