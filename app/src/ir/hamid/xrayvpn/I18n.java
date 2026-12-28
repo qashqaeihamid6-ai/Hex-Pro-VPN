@@ -31,6 +31,20 @@ public final class I18n {
 
     private static final Map<String, String> EN_TABLE = new HashMap<>();
     static {
+        EN_TABLE.put("فایرفاکس", "Firefox");
+        EN_TABLE.put("VPN رایگان داخلی فایرفاکس با حساب موزیلای خودت؛ ماهانه ۵۰ گیگ، حدود ۳۳ کشور. غیررسمی است و وابسته به موزیلا نیست.", "Firefox's built-in free VPN with your own Mozilla account; 50 GB/month, ~33 countries. Unofficial, not affiliated with Mozilla.");
+        EN_TABLE.put("اول با حساب موزیلا وارد شو", "Sign in with your Mozilla account first");
+        EN_TABLE.put("نشست موزیلا تمام شده؛ دوباره وارد شو", "Mozilla session ended; sign in again");
+        EN_TABLE.put("ورود موزیلا انجام شد ✅", "Mozilla sign-in done ✅");
+        EN_TABLE.put("بررسی سریع SNIها…", "Probing SNIs…");
+        EN_TABLE.put("SNI برنده: ", "Winning SNI: ");
+        EN_TABLE.put("در حال ورود به فایرفاکس…", "Signing in to Firefox…");
+        EN_TABLE.put("گرفتن لیست سرورهای فایرفاکس…", "Fetching Firefox server list…");
+        EN_TABLE.put("بررسی سرورهای فایرفاکس…", "Probing Firefox servers…");
+        EN_TABLE.put("مجوز فایرفاکس گرفته شد؛ سهمیه: ", "Firefox pass obtained; quota: ");
+        EN_TABLE.put("فایرفاکس وصل شد: ", "Firefox connected: ");
+        EN_TABLE.put("MASQUE با SNI جایگزین (مسیر سریع)", "MASQUE with alternate SNI (fast path)");
+        EN_TABLE.put("تونل زود قطع شد (احتمال فیلتر SNI)؛ ثبت شد", "Tunnel cut short (likely SNI filter); recorded");
         EN_TABLE.put(" (مرحله‌ی ", " (step ");
         EN_TABLE.put(" (کشور سایفون: ", " (Psiphon country: ");
         EN_TABLE.put(" · آخرین اتصال موفق روی این شبکه: ", " · last successful connection on this network: ");

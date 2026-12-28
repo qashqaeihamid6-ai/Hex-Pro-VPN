@@ -53,14 +53,14 @@ public class TestMain {
         check("flag invalid", "🌐".equals(NetUtil.flagEmoji("")));
         // ScanPlan: staged fallback ladder (v2.1 scan/key fix)
         java.util.List<ScanPlan.Stage> masque = ScanPlan.stages("masque","balanced",false,false);
-        check("masque stages=6 (fast first)", masque.size()==6);
-        check("stage1 fast h2 dual no fragment", masque.get(0).extraArgs.contains("--h2") && masque.get(0).extraArgs.contains("turbo") && masque.get(0).extraArgs.contains("--dual") && !masque.get(0).extraArgs.contains("--fragment") && masque.get(0).extraArgs.contains("firewall"));
-        check("stage2 fragment gfw fallback", masque.get(1).extraArgs.contains("--fragment") && masque.get(1).extraArgs.contains("gfw"));
-        check("stage3 sni front", masque.get(2).extraArgs.contains("--masque-sni"));
-        check("stage6 ironclad", masque.get(5).extraArgs.contains("ironclad")); check("later masque stages skip cached ring", masque.get(1).extraArgs.contains("--no-quick-reconnect") && masque.get(2).extraArgs.contains("--no-quick-reconnect"));
-        check("stage budgets grow", masque.get(0).timeoutMs < masque.get(1).timeoutMs
-            && masque.get(1).timeoutMs <= masque.get(5).timeoutMs);
-        check("auto masque fast+fragment stages", ScanPlan.stages("masque","balanced",false,true).size()==4);
+        check("masque stages=5 sni-first v3.1", masque.size()==5);
+        check("stage1 sni-first h2 dual", masque.get(0).extraArgs.contains("--masque-sni") && masque.get(0).extraArgs.contains("--h2") && masque.get(0).extraArgs.toString().contains("android.chat.openai.com"));
+        check("stage2 plain fallback", !masque.get(1).extraArgs.contains("--masque-sni") && !masque.get(1).extraArgs.contains("--fragment"));
+        check("stage3 fragment retuned", masque.get(2).extraArgs.contains("--fragment-size") && masque.get(2).extraArgs.contains("100-200"));
+        check("stage5 ironclad", masque.get(4).extraArgs.contains("ironclad")); check("later masque stages skip cached ring", masque.get(1).extraArgs.contains("--no-quick-reconnect") && masque.get(2).extraArgs.contains("--no-quick-reconnect"));
+        check("stage budgets grow", masque.get(0).timeoutMs <= masque.get(2).timeoutMs
+            && masque.get(2).timeoutMs <= masque.get(4).timeoutMs);
+        check("auto masque sni-first stages", ScanPlan.stages("masque","balanced",false,true).size()==3);
         check("warp gfw stage", ScanPlan.stages("warp","balanced",false,false).get(1).extraArgs.contains("gfw"));
         check("register target masque", "masque".equals(ScanPlan.registerTarget("masque")));
         check("register target wg", "wg".equals(ScanPlan.registerTarget("warp")));
@@ -84,7 +84,7 @@ public class TestMain {
         check("v3 auto psiphon two capped stages", ScanPlan.stages("psiphon","balanced",false,true).size()==2 && ScanPlan.stages("psiphon","balanced",false,true).get(0).timeoutMs==45000);
         check("v3 overlay signature key", PsiphonConfig.overlayJson("psiphon").contains("ServerEntrySignaturePublicKey") && PsiphonConfig.overlayJson("psiphon").contains(PsiphonConfig.SERVER_ENTRY_SIGNATURE_KEY));
         check("v3 overlay fronted meek first", PsiphonConfig.overlayJson("warp-psiphon").contains("InitialLimitTunnelProtocols") && PsiphonConfig.overlayJson("warp-psiphon").contains("FRONTED-MEEK-CDN-OSSH"));
-        check("v3 chess sni stage auto", ScanPlan.stages("masque","balanced",false,true).get(3).extraArgs.contains("www.chess.com"));
+        check("v3.1 sni list auto first", ScanPlan.stages("masque","balanced",false,true).get(0).extraArgs.toString().contains("android.chat.openai.com") && ScanPlan.stages("masque","balanced",false,true).get(0).extraArgs.toString().contains("snapp.ir"));
         check("v3 known-good peers mobile masque", ScanPlan.knownGoodPeerStages("masque").size()==3 && ScanPlan.knownGoodPeerStages("masque").get(0).extraArgs.contains("162.159.198.2:443"));
         check("v3 known-good peers none warp", ScanPlan.knownGoodPeerStages("warp").isEmpty());
         check("v3 masque sni list", PsiphonConfig.MASQUE_SNIS.length==2 && "www.chess.com".equals(PsiphonConfig.MASQUE_SNIS[1]));
@@ -119,11 +119,11 @@ public class TestMain {
             "core exited exec format error").contains("تشخیص"));
         check("explain bind conflict", ScanPlan.explainFailure("MASQUE",
             "address already in use").contains("پورت"));
-        check("masque ironclad dual", masque.get(5).extraArgs.contains("--dual"));
+        check("masque ironclad dual", masque.get(4).extraArgs.contains("--dual"));
 
         // v2.6 auto fast fallback + per-network memory + WG budgets
         java.util.List<ScanPlan.Stage> autoMasque = ScanPlan.stages("masque","thorough",false,true);
-        check("auto masque fast stage 30s dual no fragment", autoMasque.size()==4 && autoMasque.get(0).timeoutMs==30000 && autoMasque.get(0).extraArgs.contains("--dual") && !autoMasque.get(0).extraArgs.contains("--fragment") && autoMasque.get(1).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==30000
+        check("auto masque fast stage 30s dual no fragment", autoMasque.size()==3 && autoMasque.get(0).timeoutMs==30000 && autoMasque.get(0).extraArgs.contains("--dual") && autoMasque.get(0).extraArgs.contains("--masque-sni") && autoMasque.get(2).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==30000
             && autoMasque.get(0).extraArgs.contains("turbo")
             && autoMasque.get(0).extraArgs.contains("--h2")
             && !autoMasque.get(0).extraArgs.contains("thorough")
@@ -134,8 +134,8 @@ public class TestMain {
             && ScanPlan.stages("aether","thorough",false,true).get(0).extraArgs.contains("turbo"));
         check("auto warp thorough capped to balanced", ScanPlan.stages("warp","thorough",false,true).size()==1
             && ScanPlan.stages("warp","thorough",false,true).get(0).extraArgs.contains("balanced"));
-        check("manual masque keeps ironclad", ScanPlan.stages("masque","balanced",false,false).size()==6
-            && ScanPlan.stages("masque","balanced",false,false).get(5).extraArgs.contains("ironclad"));
+        check("manual masque keeps ironclad", ScanPlan.stages("masque","balanced",false,false).size()==5
+            && ScanPlan.stages("masque","balanced",false,false).get(4).extraArgs.contains("ironclad"));
         check("manual warp leads verified not thorough", ScanPlan.stages("warp","thorough",false,false)
             .get(0).extraArgs.contains("verified"));
         check("manual warp thorough budget exceeds core 250s", ScanPlan.stages("warp","thorough",false,false)
@@ -272,6 +272,30 @@ public class TestMain {
         check("i18n has region de", I18n.has("آلمان"));
         I18n.EN = false;
         check("diagnostics header 2.9", ScanPlan.diagnosticsHeader("2.9").contains("Hex Pro VPN 2.9"));
+
+        // v3.1 Firefox + arman WARP ideas
+        check("firefox session token valid", FirefoxAuth.isSessionToken("a".repeat(64)));
+        check("firefox session token invalid", !FirefoxAuth.isSessionToken("xyz"));
+        byte[][] creds = FirefoxAuth.sessionCredentials("00".repeat(32));
+        check("firefox hkdf id 32", creds[0].length==32 && creds[1].length==32);
+        String hawk = FirefoxAuth.hawkHeader("POST", FirefoxAuth.FXA_API+"/oauth/token", "{}", creds[0], creds[1], 1700000000L, "nonce123");
+        check("firefox hawk header", hawk.startsWith("Hawk id=\"") && hawk.contains("mac=\""));
+        check("firefox signin url", FirefoxAuth.signInUrl().contains("oauth_webchannel_v1"));
+        check("firefox channel js login", FirefoxAuth.CHANNEL_JS.contains("fxaccounts:login"));
+        String srvJson = "{\"data\":[{\"code\":\"US\",\"name\":\"United States\",\"locked\":false,\"cities\":[{\"servers\":[{\"hostname\":\"us.example\",\"port\":2499},{\"hostname\":\"q.example\",\"quarantined\":true}]}]},{\"code\":\"DE\",\"locked\":true,\"cities\":[{\"servers\":[{\"hostname\":\"de.example\"}]}]}]}";
+        java.util.List<FirefoxServers.Server> srvs = FirefoxServers.parse(srvJson);
+        check("firefox servers filter locked/quarantined", srvs.size()==1 && "US".equals(srvs.get(0).country));
+        check("firefox candidates remembered first", FirefoxServers.candidates(srvs,"","us.example:2499").get(0).hostname.equals("us.example"));
+        FirefoxAuth.Pass fpass = new FirefoxAuth.Pass();
+        java.util.Map<String,String> qh = new java.util.HashMap<>();
+        qh.put("x-quota-limit","53687091200"); qh.put("x-quota-remaining","26843545600");
+        FirefoxAuth.parseQuota(fpass, qh);
+        check("firefox quota parse", fpass.quotaRemaining==26843545600L && FirefoxAuth.quotaText(fpass).contains("25.0"));
+        check("sni list android first", "android.chat.openai.com".equals(SniProbe.SNI_LIST[0]));
+        check("sni list iran names", SniProbe.sniListArg().contains("digikala.com"));
+        check("firefox needs no warp identity", !ScanPlan.needsIdentity("firefox"));
+        check("mtu 1280", ConfigBuilder.MTU==1280);
+        check("psiphon iran sni documented", PsiphonConfig.CDN_SNI_IRAN[0].equals("snapp.ir"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

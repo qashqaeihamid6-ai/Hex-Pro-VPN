@@ -287,7 +287,7 @@ public final class ScanPlan {
 
     /** Modes that need a registered WARP identity before connecting. */
     public static boolean needsIdentity(String mode) {
-        return !"psiphon".equals(mode) && !"xray".equals(mode);
+        return !"psiphon".equals(mode) && !"xray".equals(mode) && !"firefox".equals(mode);
     }
 
     /** Which identity --register should provision before scanning. */
@@ -359,6 +359,7 @@ public final class ScanPlan {
                     all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
                             45000, "--scan", "turbo", quick, "--h2", "--dual",
                             "--noize", "firewall",
+                            "--masque-sni", SniProbe.sniListArg(),
                             "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                     all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
                             75000, "--scan", "turbo", "--no-quick-reconnect", "--fragment", "--h2",
@@ -373,21 +374,21 @@ public final class ScanPlan {
                     all.add(new Stage(I18n.t("اتصال gool با اسکن سریع"),
                             75000, "--scan", "turbo", quick, "--dual"));
                     break;
-                default: // masque: fast plain H2 first, fragment fallback
-                    all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
+                default: // masque v3.1 SNI-first (arman idea): default
+                    // SNI gets cut ~20s in on Irancell; alternate names
+                    // tunnel in 2-9s. Comma list: core picks per gateway.
+                    all.add(new Stage(I18n.t("MASQUE با SNI جایگزین (مسیر سریع)"),
                             30000, "--scan", "turbo", quick,
+                            "--h2", "--dual", "--noize", "firewall",
+                            "--masque-sni", SniProbe.sniListArg()));
+                    all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
+                            30000, "--scan", "turbo", "--no-quick-reconnect",
                             "--h2", "--dual", "--noize", "firewall"));
                     all.add(new Stage(I18n.t("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع"),
                             45000, "--scan", "turbo", "--no-quick-reconnect",
-                            "--fragment", "--h2", "--dual", "--noize", "gfw"));
-                    all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
-                            30000, "--scan", "turbo", "--no-quick-reconnect",
-                            "--h2", "--dual", "--noize", "firewall",
-                            "--masque-sni", "ws.chatgpt.com"));
-                    all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
-                            30000, "--scan", "turbo", "--no-quick-reconnect",
-                            "--h2", "--dual", "--noize", "firewall",
-                            "--masque-sni", "www.chess.com"));
+                            "--fragment", "--fragment-size", "100-200",
+                            "--fragment-delay", "1-3",
+                            "--h2", "--dual", "--noize", "gfw"));
                     break;
             }
             return all;
@@ -438,6 +439,7 @@ public final class ScanPlan {
                 all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
                         45000, "--scan", "turbo", quick, "--h2", "--dual",
                         "--noize", "firewall",
+                        "--masque-sni", SniProbe.sniListArg(),
                         "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
                 all.add(new Stage(I18n.t("سایفون روی وارپ — MASQUE HTTP/2 با فرگمنت"),
                         budget("psiphon-warp", first, 60000), "--scan", first, "--no-quick-reconnect",
@@ -467,20 +469,18 @@ public final class ScanPlan {
                 // scan + gfw noize; then HTTP/3; then a wide ironclad
                 // sweep over both IP families.
                 String second = quickScan(userScan, "balanced");
-                all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
+                all.add(new Stage(I18n.t("MASQUE با SNI جایگزین (مسیر سریع)"),
                         45000, "--scan", "turbo", quick,
+                        "--h2", "--dual", "--noize", "firewall",
+                        "--masque-sni", SniProbe.sniListArg()));
+                all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
+                        45000, "--scan", "turbo", "--no-quick-reconnect",
                         "--h2", "--dual", "--noize", "firewall"));
                 all.add(new Stage(I18n.t("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع"),
                         90000, "--scan", "turbo", "--no-quick-reconnect",
-                        "--fragment", "--h2", "--dual", "--noize", "gfw"));
-                all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
-                        60000, "--scan", "turbo", "--no-quick-reconnect",
-                        "--h2", "--dual", "--noize", "firewall",
-                        "--masque-sni", "ws.chatgpt.com"));
-                all.add(new Stage(I18n.t("MASQUE با SNI جایگزین"),
-                        60000, "--scan", "turbo", "--no-quick-reconnect",
-                        "--h2", "--dual", "--noize", "firewall",
-                        "--masque-sni", "www.chess.com"));
+                        "--fragment", "--fragment-size", "100-200",
+                        "--fragment-delay", "1-3",
+                        "--h2", "--dual", "--noize", "gfw"));
                 all.add(new Stage(I18n.t("MASQUE روی HTTP/3 (QUIC) با اسکن ") + scanFa(second),
                         budget("masque", second, 40000), "--scan", second,
                         "--no-quick-reconnect", "--fragment", "--noize", "gfw"));

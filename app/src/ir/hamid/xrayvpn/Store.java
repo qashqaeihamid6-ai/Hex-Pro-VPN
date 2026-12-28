@@ -11,6 +11,14 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 public class Store {
     private static final String PREF = "hamid_xray";
@@ -111,5 +119,60 @@ public class Store {
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) return "mobile";
         if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) return "fixed";
         return null; // VPN/other transports: keep looking for the bearer
+    }
+
+    // ---- Firefox session token, Keystore-wrapped (v3.1) ----
+    private static SecretKey firefoxKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (!ks.containsAlias("hex_firefox")) {
+            KeyGenerator kg = KeyGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+            kg.init(new KeyGenParameterSpec.Builder("hex_firefox",
+                    KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .build());
+            return kg.generateKey();
+        }
+        return (SecretKey) ks.getKey("hex_firefox", null);
+    }
+
+    public static void saveFirefoxSession(Context ctx, String token, String email) {
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, firefoxKey());
+            byte[] enc = c.doFinal(token.getBytes("UTF-8"));
+            prefs(ctx).edit()
+                    .putString("firefox_session_enc",
+                            Base64.encodeToString(enc, Base64.NO_WRAP))
+                    .putString("firefox_session_iv",
+                            Base64.encodeToString(c.getIV(), Base64.NO_WRAP))
+                    .putString("firefox_email", email == null ? "" : email)
+                    .apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static String firefoxSession(Context ctx) {
+        try {
+            String enc = prefs(ctx).getString("firefox_session_enc", "");
+            String iv = prefs(ctx).getString("firefox_session_iv", "");
+            if (enc.isEmpty() || iv.isEmpty()) return "";
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, firefoxKey(),
+                    new GCMParameterSpec(128, Base64.decode(iv, Base64.NO_WRAP)));
+            return new String(c.doFinal(Base64.decode(enc, Base64.NO_WRAP)), "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String firefoxEmail(Context ctx) {
+        return prefs(ctx).getString("firefox_email", "");
+    }
+
+    public static void clearFirefoxSession(Context ctx) {
+        prefs(ctx).edit().remove("firefox_session_enc")
+                .remove("firefox_session_iv").remove("firefox_email").apply();
     }
 }

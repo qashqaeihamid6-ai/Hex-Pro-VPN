@@ -973,6 +973,7 @@ public class MainActivity extends Activity {
             case "psiphon-warp": return "سایفون روی وارپ";
             case "warp-psiphon": return "وارپ روی سایفون";
             case "xray": return "Xray";
+            case "firefox": return "فایرفاکس";
             default: return key;
         }
     }
@@ -994,12 +995,14 @@ public class MainActivity extends Activity {
                     "کلید و ثبت دستگاه خودکار، اسکن endpointهای WireGuard و ساخت خودکار کانفیگ. بدون واردکردن کانفیگ."},
             {"aether", "Aether · gool",
                     "هسته‌ی Aether: تونل WireGuard داخل MASQUE با NAT64؛ خروجی کشور دیگری می‌گیرد. اسکن و ثبت خودکار."},
+            {"firefox", "فایرفاکس",
+                    "VPN رایگان داخلی فایرفاکس با حساب موزیلای خودت؛ ماهانه ۵۰ گیگ، حدود ۳۳ کشور. غیررسمی است و وابسته به موزیلا نیست."},
             {"xray", "Xray",
                     "کانفیگ خودت: VLESS / VMess / Trojan / Shadowsocks یا لینک اشتراک، از تب پروفایل."},
     };
     private static final int[] ENGINE_ICONS = {IconView.BOLT, IconView.PSIPHON,
             IconView.INFINITY, IconView.ROUTE, IconView.LAYERS, IconView.KEY,
-            IconView.TUNNEL, IconView.NODES};
+            IconView.TUNNEL, IconView.GLOBE, IconView.NODES};
 
     private View enginesTab() {
         LinearLayout page = new LinearLayout(this);
@@ -1095,6 +1098,8 @@ public class MainActivity extends Activity {
             }
         }
 
+        if ("firefox".equals(engine())) page.addView(firefoxPanel());
+
         // Advanced settings row.
         LinearLayout adv = row();
         adv.setBackground(glassBg(CARD, 26, BORDER));
@@ -1123,6 +1128,93 @@ public class MainActivity extends Activity {
         });
         page.addView(adv);
         return scroll(page);
+    }
+
+
+    private View firefoxPanel() {
+        LinearLayout box = card();
+        box.setPadding(dp(18), dp(14), dp(18), dp(14));
+        boolean signedIn = FirefoxAuth.isSessionToken(Store.firefoxSession(this));
+        String email = Store.firefoxEmail(this);
+        box.addView(tv(signedIn
+                ? "حساب موزیلا: " + (email.isEmpty() ? "وارد شده" : email)
+                : "هنوز وارد حساب موزیلا نشده‌ای", 14, TXT, true));
+        TextView note = tv("غیررسمی؛ با حساب خودت، ماهانه ۵۰ گیگ رایگان. "
+                + "رمزت فقط در صفحه‌ی خود موزیلا وارد می‌شود.", 12, MUTED, false);
+        note.setPadding(0, dp(4), 0, dp(10));
+        box.addView(note);
+        if (!VpnEngineService.firefoxQuota.isEmpty()) {
+            TextView q = tv("سهمیه‌ی باقی‌مانده: " + VpnEngineService.firefoxQuota,
+                    13, VIOLET, true);
+            q.setPadding(0, 0, 0, dp(10));
+            box.addView(q);
+        }
+        LinearLayout login = primaryButton(
+                signedIn ? "ورود دوباره با موزیلا" : "ورود با حساب موزیلا", -1);
+        login.setOnClickListener(v -> startActivity(
+                new Intent(this, FirefoxLoginActivity.class)));
+        box.addView(login);
+        LinearLayout paste = outlineButton("چسباندن توکن نشست (پیشرفته)", -1);
+        paste.setOnClickListener(v -> pasteFirefoxTokenDialog());
+        box.addView(paste);
+        if (signedIn) {
+            LinearLayout out = outlineButton("خروج از حساب موزیلا", -1);
+            out.setOnClickListener(v -> {
+                Store.clearFirefoxSession(this);
+                toast("از حساب موزیلا خارج شدی");
+                showTab(1);
+            });
+            box.addView(out);
+        }
+        String country = prefs().getString("firefox_country", "");
+        TextView cLabel = tv("کشور خروجی فایرفاکس: "
+                + (country.isEmpty() ? "خودکار" : country), 13, TXT, true);
+        cLabel.setPadding(0, dp(12), 0, dp(6));
+        box.addView(cLabel);
+        String[][] countries = {{"", "خودکار"}, {"US", "آمریکا"}, {"DE", "آلمان"},
+                {"GB", "بریتانیا"}, {"NL", "هلند"}, {"FR", "فرانسه"},
+                {"JP", "ژاپن"}, {"CA", "کانادا"}, {"AU", "استرالیا"}};
+        for (String[] c : countries) {
+            TextView row = tv((c[0].equals(country) ? "● " : "○ ") + c[1],
+                    13, c[0].equals(country) ? VIOLET : MUTED, false);
+            row.setPadding(dp(6), dp(5), dp(6), dp(5));
+            row.setOnClickListener(v -> {
+                prefs().edit().putString("firefox_country", c[0]).apply();
+                showTab(1);
+            });
+            box.addView(row);
+        }
+        return box;
+    }
+
+    private void pasteFirefoxTokenDialog() {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setLayoutDirection(dir());
+        content.addView(sheetHead(5, "توکن نشست موزیلا",
+                "توکن ۶۴ کاراکتری نشست فایرفاکس را بچسبان."));
+        EditText input = new EditText(this);
+        input.setHint("sessionToken (64 hex)");
+        input.setHintTextColor(FAINT);
+        input.setTextColor(TXT);
+        input.setTextSize(13);
+        input.setTextDirection(View.TEXT_DIRECTION_LTR);
+        content.addView(input);
+        final Dialog[] holder = new Dialog[1];
+        LinearLayout save = primaryButton("ذخیره", -1);
+        save.setOnClickListener(v -> {
+            String token = input.getText().toString().trim();
+            if (FirefoxAuth.isSessionToken(token)) {
+                Store.saveFirefoxSession(this, token, "");
+                toast("توکن ذخیره شد ✅");
+                if (holder[0] != null) holder[0].dismiss();
+                showTab(1);
+            } else {
+                toast("توکن معتبر نیست");
+            }
+        });
+        content.addView(save);
+        holder[0] = showSheet(content);
     }
 
     // ---------- advanced sub-page ----------

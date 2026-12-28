@@ -1,0 +1,4 @@
+Firefox engine protocol documented by foxhole-vpn
+(https://github.com/DierCohen/foxhole-vpn), MIT License,
+Copyright (c) Dier Cohen. Native Java reimplementation;
+no Node code bundled. Unofficial; not affiliated with Mozilla.

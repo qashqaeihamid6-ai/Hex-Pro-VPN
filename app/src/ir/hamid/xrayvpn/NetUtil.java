@@ -97,7 +97,7 @@ public class NetUtil {
     public static boolean traceAccepted(String mode, Trace t) {
         if (t == null || t.ip == null || t.ip.isEmpty()) return false;
         if ("psiphon".equals(mode) || "psiphon-warp".equals(mode)
-                || "xray".equals(mode)) return true;
+                || "xray".equals(mode) || "firefox".equals(mode)) return true;
         return "on".equals(t.warp) || "plus".equals(t.warp);
     }
 

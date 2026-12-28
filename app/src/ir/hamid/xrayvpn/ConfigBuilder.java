@@ -10,7 +10,7 @@ import org.json.JSONObject;
 public class ConfigBuilder {
 
     public static final int SOCKS_PORT = 10808;
-    public static final int MTU = 1500;
+    public static final int MTU = 1280; // v3.1 arman idea: IPv6 min, avoids frag on mobile
 
     /** Full config with TUN inbound, used when the VPN is on. */
     public static String buildVpnConfig(JSONObject proxyOutbound) throws Exception {

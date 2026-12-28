@@ -1,0 +1,299 @@
+package ir.hamid.xrayvpn;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * Firefox IP Protection auth (v3.1), native Java reimplementation.
+ * Protocol documented by foxhole-vpn (MIT, Dier Cohen) AUTH.md and
+ * Mozilla's own clients: session token -> HKDF/Hawk-signed FxA OAuth
+ * token (VPN scope) -> Guardian ProxyPass + quota headers.
+ * User's own Mozilla account only; no multi-account rotation.
+ * Unofficial: not affiliated with Mozilla; 50 GB/month free tier.
+ */
+public final class FirefoxAuth {
+
+    public static final String CLIENT_ID = "5882386c6d801776";
+    public static final String FXA_API = "https://api.accounts.firefox.com/v1";
+    public static final String GUARDIAN = "https://vpn.mozilla.org";
+    public static final String SCOPES = "profile https://identity.mozilla.com/apps/vpn";
+
+    public static final class Pass {
+        public String token = "";
+        public long expiresAtSec = 0;
+        public long quotaLimit = -1;
+        public long quotaRemaining = -1;
+        public boolean unlimited = false;
+        public String quotaReset = "";
+    }
+
+    private FirefoxAuth() {}
+
+    public static boolean isSessionToken(String s) {
+        return s != null && s.trim().matches("[0-9a-fA-F]{64}");
+    }
+
+    public static byte[] hex(String s) {
+        byte[] out = new byte[s.length() / 2];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = (byte) Integer.parseInt(s.substring(i * 2, i * 2 + 2), 16);
+        }
+        return out;
+    }
+
+    public static String hexOf(byte[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (byte x : b) sb.append(String.format("%02x", x));
+        return sb.toString();
+    }
+
+    /** HKDF-SHA256 (RFC 5869), empty salt allowed. */
+    public static byte[] hkdf(byte[] ikm, byte[] salt, byte[] info, int len)
+            throws Exception {
+        if (salt == null || salt.length == 0) salt = new byte[32];
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(salt, "HmacSHA256"));
+        byte[] prk = mac.doFinal(ikm);
+        byte[] out = new byte[len];
+        byte[] t = new byte[0];
+        int done = 0;
+        for (int i = 1; done < len; i++) {
+            mac.init(new SecretKeySpec(prk, "HmacSHA256"));
+            mac.update(t);
+            mac.update(info);
+            mac.update((byte) i);
+            t = mac.doFinal();
+            int n = Math.min(t.length, len - done);
+            System.arraycopy(t, 0, out, done, n);
+            done += n;
+        }
+        return out;
+    }
+
+    /** onepw session credentials: {hawkIdHex, hmacKey}. */
+    public static byte[][] sessionCredentials(String sessionToken) throws Exception {
+        byte[] out = hkdf(hex(sessionToken.trim()), new byte[0],
+                "identity.mozilla.com/picl/v1/sessionToken"
+                        .getBytes(StandardCharsets.UTF_8), 64);
+        byte[] id = new byte[32], key = new byte[32];
+        System.arraycopy(out, 0, id, 0, 32);
+        System.arraycopy(out, 32, key, 0, 32);
+        return new byte[][]{id, key};
+    }
+
+    public static String hawkHeader(String method, String url, String body,
+                                    byte[] id, byte[] key, long ts, String nonce)
+            throws Exception {
+        URL u = new URL(url);
+        String hash = "";
+        if (body != null) {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            hash = Base64.getEncoder().encodeToString(md.digest(
+                    ("hawk.1.payload\napplication/json\n" + body + "\n")
+                            .getBytes(StandardCharsets.UTF_8)));
+        }
+        String path = u.getPath() + (u.getQuery() == null ? "" : "?" + u.getQuery());
+        int port = u.getPort() > 0 ? u.getPort() : 443;
+        String normalized = "hawk.1.header\n" + ts + "\n" + nonce + "\n" + method
+                + "\n" + path + "\n" + u.getHost() + "\n" + port + "\n" + hash + "\n\n";
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key, "HmacSHA256"));
+        String macB64 = Base64.getEncoder().encodeToString(
+                mac.doFinal(normalized.getBytes(StandardCharsets.UTF_8)));
+        return "Hawk id=\"" + hexOf(id) + "\", ts=\"" + ts + "\", nonce=\"" + nonce
+                + "\", " + (hash.isEmpty() ? "" : "hash=\"" + hash + "\", ")
+                + "mac=\"" + macB64 + "\"";
+    }
+
+    private static String nonce() {
+        byte[] b = new byte[6];
+        new SecureRandom().nextBytes(b);
+        return Base64.getEncoder().encodeToString(b);
+    }
+
+    static final class Resp {
+        int code; String body; Map<String, String> headers = new HashMap<>();
+    }
+
+    static Resp http(String method, String url, String body,
+                     Map<String, String> headers) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(20000);
+        c.setRequestMethod(method);
+        c.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0");
+        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) {
+            c.setRequestProperty(e.getKey(), e.getValue());
+        }
+        if (body != null) {
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            try (OutputStream o = c.getOutputStream()) {
+                o.write(body.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        Resp r = new Resp();
+        r.code = c.getResponseCode();
+        for (Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) {
+            if (e.getKey() != null && !e.getValue().isEmpty()) {
+                r.headers.put(e.getKey().toLowerCase(), e.getValue().get(0));
+            }
+        }
+        InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
+        StringBuilder sb = new StringBuilder();
+        if (in != null) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+        }
+        r.body = sb.toString();
+        c.disconnect();
+        return r;
+    }
+
+    /** Mint FxA OAuth access token from session token. */
+    public static String mintAccessToken(String sessionToken) throws Exception {
+        if (!isSessionToken(sessionToken)) {
+            throw new Exception(I18n.t("اول با حساب موزیلا وارد شو"));
+        }
+        String body = "{\"client_id\":\"" + CLIENT_ID
+                + "\",\"grant_type\":\"fxa-credentials\",\"scope\":\"" + SCOPES
+                + "\",\"ttl\":86400}";
+        byte[][] creds = sessionCredentials(sessionToken);
+        long ts = System.currentTimeMillis() / 1000;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Map<String, String> h = new HashMap<>();
+            h.put("Authorization", hawkHeader("POST", FXA_API + "/oauth/token",
+                    body, creds[0], creds[1], ts, nonce()));
+            Resp r = http("POST", FXA_API + "/oauth/token", body, h);
+            JSONObject o = new JSONObject(r.body.isEmpty() ? "{}" : r.body);
+            if (r.code == 200 && o.has("access_token")) {
+                return o.getString("access_token");
+            }
+            int errno = o.optInt("errno", 0);
+            if (errno == 111 && attempt == 0 && o.has("serverTime")) {
+                ts = o.getLong("serverTime");
+                continue;
+            }
+            if (errno == 110) throw new Exception(
+                    I18n.t("نشست موزیلا تمام شده؛ دوباره وارد شو"));
+            if (r.code == 406) throw new Exception(
+                    I18n.t("موزیلا درخواست را رد کرد (406)؛ شبکه را عوض کن یا بعداً تلاش کن"));
+            throw new Exception(I18n.t("گرفتن توکن موزیلا ناموفق بود (HTTP ")
+                    + r.code + ")");
+        }
+        throw new Exception(I18n.t("گرفتن توکن موزیلا ناموفق بود"));
+    }
+
+    /** Guardian ProxyPass + quota from X-Quota-* headers. */
+    public static Pass fetchPass(String accessToken) throws Exception {
+        Map<String, String> h = new HashMap<>();
+        h.put("Authorization", "Bearer " + accessToken);
+        Resp r = http("GET", GUARDIAN + "/api/v1/fpn/token", null, h);
+        if (r.code == 401) throw new Exception(I18n.t("ورود موزیلا رد شد؛ دوباره وارد شو"));
+        if (r.code == 403) throw new Exception(
+                I18n.t("این حساب موزیلا به VPN فایرفاکس دسترسی ندارد"));
+        if (r.code == 429) throw new Exception(
+                I18n.t("سهمیه‌ی ماهانه‌ی فایرفاکس (۵۰ گیگ) تمام شده"));
+        if (r.code == 451) throw new Exception(
+                I18n.t("VPN فایرفاکس در این منطقه در دسترس نیست؛ اول با موتور دیگری وصل شو"));
+        if (r.code != 200) throw new Exception(
+                I18n.t("دریافت مجوز فایرفاکس ناموفق بود (HTTP ") + r.code + ")");
+        JSONObject o = new JSONObject(r.body);
+        Pass p = new Pass();
+        p.token = o.optString("token", "");
+        if (p.token.isEmpty()) throw new Exception(I18n.t("مجوز فایرفاکس خالی برگشت"));
+        p.expiresAtSec = jwtExp(p.token);
+        parseQuota(p, r.headers);
+        return p;
+    }
+
+    public static void parseQuota(Pass p, Map<String, String> headers) {
+        p.unlimited = "true".equalsIgnoreCase(headers.get("x-quota-unlimited"));
+        try {
+            if (headers.containsKey("x-quota-limit")) {
+                p.quotaLimit = Long.parseLong(headers.get("x-quota-limit"));
+            }
+            if (headers.containsKey("x-quota-remaining")) {
+                p.quotaRemaining = Long.parseLong(headers.get("x-quota-remaining"));
+            }
+        } catch (Exception ignored) {}
+        p.quotaReset = headers.getOrDefault("x-quota-reset", "");
+    }
+
+    public static long jwtExp(String jwt) {
+        try {
+            String[] parts = jwt.split("\\.");
+            if (parts.length != 3) return 0;
+            String payload = new String(Base64.getUrlDecoder().decode(parts[1]),
+                    StandardCharsets.UTF_8);
+            return new JSONObject(payload).optLong("exp", 0);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public static String quotaText(Pass p) {
+        if (p == null) return "";
+        if (p.unlimited) return I18n.t("نامحدود");
+        if (p.quotaRemaining < 0) return "";
+        double gb = p.quotaRemaining / 1073741824.0;
+        double max = p.quotaLimit > 0 ? p.quotaLimit / 1073741824.0 : 50;
+        return String.format(java.util.Locale.US, "%.1f / %.0f GB", gb, max);
+    }
+
+    /** Mozilla sign-in page URL (oauth_webchannel_v1, as Firefox opens). */
+    public static String signInUrl() {
+        return "https://accounts.firefox.com/?context=oauth_webchannel_v1"
+                + "&service=vpn&client_id=" + CLIENT_ID
+                + "&state=" + random43() + "&code_challenge=" + random43()
+                + "&code_challenge_method=S256&access_type=offline"
+                + "&response_type=code&action=email&entrypoint=hexpro";
+    }
+
+    private static String random43() {
+        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        SecureRandom r = new SecureRandom();
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 43; i++) sb.append(chars.charAt(r.nextInt(64)));
+        return sb.toString();
+    }
+
+    /** WebChannel bridge JS injected into Mozilla's sign-in page. */
+    public static final String CHANNEL_JS =
+            "(()=>{if(location.hostname!=='accounts.firefox.com'||window.hexChannel)return;"
+            + "window.hexChannel=true;"
+            + "const post=m=>window.HexSignIn.postMessage(JSON.stringify(m));"
+            + "const reply=(command,messageId,data)=>window.dispatchEvent(new CustomEvent("
+            + "'WebChannelMessageToContent',{detail:{id:'account_updates',message:{command,messageId,data}}}));"
+            + "window.addEventListener('WebChannelMessageToChrome',e=>{let d;"
+            + "try{d=typeof e.detail==='string'?JSON.parse(e.detail):e.detail;}catch(_){return;}"
+            + "if(!d||d.id!=='account_updates'||!d.message)return;"
+            + "const{command,messageId,data}=d.message;"
+            + "if(command==='fxaccounts:fxa_status')reply(command,messageId,{clientId:'" + CLIENT_ID
+            + "',capabilities:{engines:[],multiService:true,pairing:false,"
+            + "choose_what_to_sync:false,keys_optional:true,can_link_account_uid:true}});"
+            + "else if(command==='fxaccounts:can_link_account')reply(command,messageId,{ok:true});"
+            + "else if(command==='fxaccounts:oauth_flow_is_active')reply(command,messageId,{isActive:true});"
+            + "else if(command==='fxaccounts:login'&&data&&data.sessionToken)"
+            + "post({t:'login',email:data.email,sessionToken:data.sessionToken,uid:data.uid,verified:!!data.verified});"
+            + "else if(command==='fxaccounts:oauth_login')post({t:'done'});});})();";
+}
