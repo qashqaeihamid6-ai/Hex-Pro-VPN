@@ -28,10 +28,26 @@ public class FirefoxLoginActivity extends Activity {
                 "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0");
         web.addJavascriptInterface(new Bridge(), "HexSignIn");
         web.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
+            private void inject(WebView view, String url) {
                 if (url != null && url.contains("accounts.firefox.com")) {
                     view.evaluateJavascript(FirefoxAuth.CHANNEL_JS, null);
+                }
+            }
+            @Override public void onPageStarted(WebView v, String url,
+                    android.graphics.Bitmap favicon) { inject(v, url); }
+            @Override public void onPageFinished(WebView v, String url) {
+                inject(v, url);
+                // SPA may register its listener after load; re-inject once.
+                v.postDelayed(() -> inject(v, v.getUrl()), 1500);
+            }
+            @Override public void doUpdateVisitedHistory(WebView v, String url,
+                    boolean isReload) { inject(v, url); }
+            @Override public void onReceivedError(WebView v,
+                    android.webkit.WebResourceRequest req,
+                    android.webkit.WebResourceError err) {
+                if (req.isForMainFrame()) {
+                    VpnEngineService.logEvent("[firefox:login] page error "
+                            + err.getErrorCode() + " " + err.getDescription());
                 }
             }
         });
@@ -47,6 +63,7 @@ public class FirefoxLoginActivity extends Activity {
                 if ("login".equals(o.optString("t"))) {
                     String token = o.optString("sessionToken", "");
                     if (FirefoxAuth.isSessionToken(token)) {
+                        VpnEngineService.logEvent("[firefox:login] session captured");
                         Store.saveFirefoxSession(FirefoxLoginActivity.this,
                                 token, o.optString("email", ""));
                         runOnUiThread(() -> {

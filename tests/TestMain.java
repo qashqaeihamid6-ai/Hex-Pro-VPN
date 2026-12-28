@@ -296,6 +296,11 @@ public class TestMain {
         check("firefox needs no warp identity", !ScanPlan.needsIdentity("firefox"));
         check("mtu 1280", ConfigBuilder.MTU==1280);
         check("psiphon iran sni documented", PsiphonConfig.CDN_SNI_IRAN[0].equals("snapp.ir"));
+        check("v32 stage label guardian", FirefoxAuth.stageLabelFa("guardian").contains("Guardian"));
+        check("v32 describe stage+code", FirefoxAuth.describe("guardian",451,"x").startsWith("[firefox:guardian]") && FirefoxAuth.describe("guardian",451,"x").contains("451"));
+        check("v32 retry 503 not 451", FirefoxAuth.shouldRetry(503) && !FirefoxAuth.shouldRetry(451) && !FirefoxAuth.shouldRetry(429));
+        check("v32 connect status parse", FirefoxProxy.parseStatus("HTTP/1.1 200 Connection Established")==200 && FirefoxProxy.parseStatus("HTTP/1.1 401 Unauthorized")==401 && FirefoxProxy.parseStatus(null)==0);
+        check("v32 i18n stage en", I18n.has("مجوز فایرفاکس (Guardian)") && I18n.has("خانواده‌ی سایفون"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

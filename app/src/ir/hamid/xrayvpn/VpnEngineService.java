@@ -75,6 +75,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     public static volatile String lastError = "";
     public static volatile String lastLogLine = "";
     public static volatile String firefoxQuota = "";
+    public static volatile String firefoxLastError = "";
     // Live scan progress for the UI (real values from the core log/stages).
     public static volatile String scanStageLabel = "";
     public static volatile int scanStageIndex = 0;
@@ -453,18 +454,39 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         return out.toArray(new String[0]);
     }
 
-    /** Firefox engine: auth -> Guardian pass -> server probe -> SOCKS5 -> TUN. */
+    /** Firefox engine: auth -> Guardian pass -> server probe -> SOCKS5 -> TUN.
+     *  v3.2: every stage logged + stage-tagged error persisted for panel/diag. */
     private void startFirefox(String netKey) throws Exception {
+        try {
+            startFirefoxInner(netKey);
+            firefoxLastError = "";
+            getSharedPreferences("hamid_xray", MODE_PRIVATE).edit()
+                    .remove("firefox_last_error").apply();
+        } catch (Exception e) {
+            firefoxLastError = e.getMessage() == null ? e.toString() : e.getMessage();
+            getSharedPreferences("hamid_xray", MODE_PRIVATE).edit()
+                    .putString("firefox_last_error", firefoxLastError).apply();
+            logEvent(I18n.t("فایرفاکس ناموفق: ") + firefoxLastError);
+            throw e;
+        }
+    }
+
+    private void startFirefoxInner(String netKey) throws Exception {
+        // Control-plane may ride a still-listening local SOCKS (other engine).
+        FirefoxAuth.controlSocksPort = ConfigBuilder.SOCKS_PORT;
         firefoxSessionToken = Store.firefoxSession(this);
+        logEvent("[firefox:login] " + (FirefoxAuth.isSessionToken(firefoxSessionToken)
+                ? I18n.t("نشست موزیلا موجود است") : I18n.t("نشست موزیلا نیست")));
         if (!FirefoxAuth.isSessionToken(firefoxSessionToken)) {
-            throw new Exception(I18n.t(
-                    "اول از صفحه‌ی موتورها با حساب موزیلا وارد شو (فایرفاکس)"));
+            throw new FirefoxAuth.StageException("login", 0,
+                    I18n.t("اول از صفحه‌ی موتورها با حساب موزیلا وارد شو"));
         }
         setStatus(I18n.t("در حال ورود به فایرفاکس…"));
         firefoxAccessToken = FirefoxAuth.mintAccessToken(firefoxSessionToken);
+        logEvent("[firefox:token] OK");
         firefoxPass = FirefoxAuth.fetchPass(firefoxAccessToken);
         firefoxQuota = FirefoxAuth.quotaText(firefoxPass);
-        logEvent(I18n.t("مجوز فایرفاکس گرفته شد؛ سهمیه: ") + firefoxQuota);
+        logEvent("[firefox:guardian] OK · " + I18n.t("سهمیه: ") + firefoxQuota);
         setStatus(I18n.t("گرفتن لیست سرورهای فایرفاکس…"));
         java.util.List<FirefoxServers.Server> all = FirefoxServers.fetch();
         String country = getSharedPreferences("hamid_xray", MODE_PRIVATE)
@@ -473,13 +495,28 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 .getString("firefox_server_" + netKey, "");
         java.util.List<FirefoxServers.Server> cands =
                 FirefoxServers.candidates(all, country, remembered);
+        logEvent("[firefox:servers] " + all.size() + " total, " + cands.size()
+                + " candidates" + (country.isEmpty() ? "" : " country=" + country));
         setStatus(I18n.t("بررسی سرورهای فایرفاکس…"));
         java.util.List<FirefoxServers.Server> ranked =
                 FirefoxServers.rank(cands, 12, 4000);
+        int probedOk = 0;
+        for (FirefoxServers.Server srv : ranked) if (srv.probeMs >= 0) probedOk++;
+        logEvent("[firefox:probe] " + probedOk + "/" + Math.min(12, cands.size())
+                + " reachable"
+                + (ranked.isEmpty() ? "" : " best=" + ranked.get(0).key()
+                   + " " + ranked.get(0).probeMs + "ms"));
+        if (probedOk == 0) throw new FirefoxAuth.StageException("probe", 0,
+                I18n.t("هیچ سرور فایرفاکسی روی این شبکه پاسخ نداد؛ شبکه را عوض کن"));
         Exception failure = null;
+        int attempts = 0;
         for (FirefoxServers.Server srv : ranked) {
+            if (srv.probeMs < 0 || attempts >= 6) break;
+            attempts++;
             if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
             try {
+                logEvent("[firefox:connect] try " + srv.key() + " (" + srv.country
+                        + ", probe " + srv.probeMs + "ms)");
                 firefoxProxy = new FirefoxProxy(srv, new FirefoxProxy.PassProvider() {
                     public String passToken() throws Exception {
                         long now = System.currentTimeMillis() / 1000;
@@ -488,17 +525,21 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                                     FirefoxAuth.mintAccessToken(firefoxSessionToken);
                             firefoxPass = FirefoxAuth.fetchPass(firefoxAccessToken);
                             firefoxQuota = FirefoxAuth.quotaText(firefoxPass);
+                            logEvent("[firefox:guardian] pass refreshed");
                         }
                         return firefoxPass.token;
                     }
                     public void passRefused(String token) {
+                        logEvent("[firefox:connect] pass refused (401), refreshing");
                         if (firefoxPass != null) firefoxPass.expiresAtSec = 0;
                     }
                 });
                 int socks = firefoxProxy.start();
                 NetUtil.Trace t = NetUtil.probeTunnel("firefox", 0, socks, 12000);
-                if (t == null) throw new Exception(
-                        I18n.t("خروجی فایرفاکس پاسخ نداد: ") + srv.hostname);
+                if (t == null) throw new FirefoxAuth.StageException("exit", 0,
+                        srv.hostname + " · " + firefoxProxy.lastConnect);
+                logEvent("[firefox:exit] OK " + t.ip + " " + t.loc
+                        + " · " + firefoxProxy.lastConnect);
                 if (!t.ip.isEmpty()) { exitIp = t.ip; exitLoc = t.loc; }
                 pingMs = t.pingMs;
                 endpoint = srv.key();
@@ -514,13 +555,17 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 return;
             } catch (Exception e) {
                 failure = e;
-                logEvent(I18n.t("سرور فایرفاکس جواب نداد: ") + srv.hostname);
+                logEvent("[firefox:connect] " + srv.hostname + " failed: "
+                        + e.getMessage()
+                        + (firefoxProxy == null || firefoxProxy.lastConnect.isEmpty()
+                           ? "" : " · " + firefoxProxy.lastConnect));
                 if (firefoxProxy != null) { firefoxProxy.stop(); firefoxProxy = null; }
                 stopCoresOnly();
             }
         }
         throw failure != null ? failure
-                : new Exception(I18n.t("هیچ سرور فایرفاکسی پاسخ نداد"));
+                : new FirefoxAuth.StageException("connect", 0,
+                        I18n.t("هیچ سرور فایرفاکسی پاسخ نداد"));
     }
 
     /** Run one engine's stages; returns null on success, else failure. */

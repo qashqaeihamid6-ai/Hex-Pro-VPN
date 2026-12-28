@@ -1,3 +1,23 @@
+# Hex Pro VPN 3.2 — Firefox debug + tidy options (2026-12-29)
+
+Tester Hamid: Firefox did not connect on mobile data (3.1), options
+UI messy. Firefox: stage-tagged errors [firefox:login|token|guardian|
+servers|probe|connect|exit] with HTTP code, shown in panel, persisted
+as last error, logged per stage; diagnostics report now includes
+Firefox login/control-plane/server-probe/token/guardian stages.
+Control-plane retries transient failures (IO/408/5xx, not 406/451/429)
+and falls back through a running engine's local SOCKS on block.
+CONNECT tries server port then 443, records status line; attempts
+capped at 6 probed-reachable servers (0 reachable fails fast at probe
+stage). Login WebView injects WebChannel bridge on start/finish/
+history + delayed re-inject, logs page errors/session capture.
+Options tidy: engines grouped (Psiphon/WARP/other) with section
+labels, Firefox countries as chips, advanced grouped
+(connection/exit country/app); violet-glass identity kept, fa/en.
+Tests 176/176 JVM. Same package/keystore, installs over 3.1.
+Unproven: which stage failed for Hamid (next diag report will say),
+Firefox connect on mobile data, login capture.
+
 # Hex Pro VPN | هکس پرو وی‌پی‌ان 🛡️
 
 اپلیکیشن اندرویدی وی‌پی‌ان با رابط فارسی راست‌چین (و گزینه‌ی زبان انگلیسی) و چند موتور اتصال؛ بدون نیاز به سرور شخصی و بدون اشتراک.

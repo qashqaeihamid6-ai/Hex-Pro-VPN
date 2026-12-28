@@ -76,8 +76,51 @@ public final class Diagnostics {
         line(sb, progress, I18n.t("endpointهای پاسخ‌گو: ") + okEdges + I18n.t(" از ") + edges.length);
         udpDns(sb, progress);
         localBind(sb, progress);
+        firefox(sb, progress, ctx);
         line(sb, progress, I18n.t("پایان تشخیص. اگر وصل نمی‌شوی همین گزارش را بفرست."));
         return sb.toString();
+    }
+
+    /** Firefox stages, no credentials: login presence, control-plane
+     *  reachability, server list + probe. Pinpoints 3.1 mobile failure. */
+    private static void firefox(StringBuilder sb, Progress p, Context ctx) {
+        boolean signedIn = FirefoxAuth.isSessionToken(Store.firefoxSession(ctx));
+        line(sb, p, "[firefox:login] " + (signedIn
+                ? I18n.t("نشست موزیلا موجود است") : I18n.t("نشست موزیلا نیست")));
+        String lastErr = ctx.getSharedPreferences("hamid_xray", Context.MODE_PRIVATE)
+                .getString("firefox_last_error", "");
+        if (!lastErr.isEmpty()) line(sb, p, I18n.t("آخرین خطای فایرفاکس: ") + lastErr);
+        dns(sb, p, "api.accounts.firefox.com");
+        tcp(sb, p, "[firefox:token] api.accounts.firefox.com:443",
+                "api.accounts.firefox.com", 443);
+        tcp(sb, p, "[firefox:guardian] vpn.mozilla.org:443", "vpn.mozilla.org", 443);
+        tcp(sb, p, "[firefox:servers] firefox.settings.services.mozilla.com:443",
+                "firefox.settings.services.mozilla.com", 443);
+        try {
+            java.util.List<FirefoxServers.Server> all = FirefoxServers.fetch();
+            java.util.List<FirefoxServers.Server> ranked =
+                    FirefoxServers.rank(all, 12, 4000);
+            int ok = 0;
+            for (FirefoxServers.Server srv : ranked) if (srv.probeMs >= 0) ok++;
+            line(sb, p, "[firefox:servers] " + all.size() + " servers");
+            line(sb, p, "[firefox:probe] " + ok + "/12 reachable"
+                    + (ranked.isEmpty() || ranked.get(0).probeMs < 0 ? ""
+                       : " best=" + ranked.get(0).key() + " "
+                         + ranked.get(0).probeMs + "ms"));
+        } catch (Exception e) {
+            line(sb, p, "[firefox:servers] " + e.getMessage());
+        }
+        if (signedIn) {
+            try {
+                String at = FirefoxAuth.mintAccessToken(Store.firefoxSession(ctx));
+                line(sb, p, "[firefox:token] OK");
+                FirefoxAuth.Pass pass = FirefoxAuth.fetchPass(at);
+                line(sb, p, "[firefox:guardian] OK · " + I18n.t("سهمیه: ")
+                        + FirefoxAuth.quotaText(pass));
+            } catch (Exception e) {
+                line(sb, p, e.getMessage());
+            }
+        }
     }
 
     private static void line(StringBuilder sb, Progress p, String text) {

@@ -64,12 +64,11 @@ public final class FirefoxServers {
     }
 
     public static List<Server> fetch() throws Exception {
-        FirefoxAuth.Resp r = FirefoxAuth.http("GET", LIST_URL, null, null);
-        if (r.code != 200) throw new Exception(
-                I18n.t("لیست سرورهای فایرفاکس گرفته نشد (HTTP ") + r.code + ")");
+        FirefoxAuth.Resp r = FirefoxAuth.httpRetry("servers", "GET", LIST_URL, null, null);
+        if (r.code != 200) throw new FirefoxAuth.StageException("servers", r.code, "");
         List<Server> list = parse(r.body);
-        if (list.isEmpty()) throw new Exception(
-                I18n.t("لیست سرورهای فایرفاکس خالی برگشت"));
+        if (list.isEmpty()) throw new FirefoxAuth.StageException("servers", r.code,
+                I18n.t("لیست خالی برگشت"));
         return list;
     }
 

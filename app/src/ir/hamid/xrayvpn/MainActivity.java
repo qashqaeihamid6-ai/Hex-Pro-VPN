@@ -271,6 +271,13 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    /** v3.2 tidy options: quiet section heading above a group card. */
+    private TextView sectionLabel(String text) {
+        TextView t = tv(text, 13, MUTED, true);
+        t.setPadding(dp(22), dp(16), dp(22), dp(2));
+        return t;
+    }
+
     private View divider() {
         View d = new View(this);
         d.setBackgroundColor(Color.parseColor("#2A2050"));
@@ -1046,47 +1053,58 @@ public class MainActivity extends Activity {
         });
         page.addView(auto);
 
-        TextView manualLabel = tv("انتخاب دستی", 15, TXT, true);
-        manualLabel.setPadding(dp(20), dp(14), dp(20), dp(4));
-        page.addView(manualLabel);
-
-        LinearLayout group = card();
-        group.setPadding(dp(18), dp(6), dp(18), dp(6));
-        for (int ei = 1; ei < ENGINES.length; ei++) {
-            String[] e = ENGINES[ei];
-            boolean selected = e[0].equals(engine());
-            LinearLayout cell = row();
-            cell.setPadding(dp(8), dp(13), dp(8), dp(13));
-            if (selected) {
-                GradientDrawable sel = new GradientDrawable();
-                sel.setColor(Color.parseColor("#2A1E52"));
-                sel.setCornerRadius(dp(18));
-                cell.setBackground(sel);
+        // Manual engines grouped by family (v3.2 tidy options).
+        String[][] groups = {
+                {"خانواده‌ی سایفون", "psiphon", "psiphon-warp", "warp-psiphon"},
+                {"خانواده‌ی وارپ", "masque", "warp", "aether"},
+                {"موتورهای دیگر", "firefox", "xray"},
+        };
+        for (String[] grp : groups) {
+            page.addView(sectionLabel(grp[0]));
+            LinearLayout group = card();
+            group.setPadding(dp(14), dp(4), dp(14), dp(4));
+            for (int gi = 1; gi < grp.length; gi++) {
+                int ei = -1;
+                for (int k = 1; k < ENGINES.length; k++) {
+                    if (ENGINES[k][0].equals(grp[gi])) ei = k;
+                }
+                if (ei < 0) continue;
+                String[] e = ENGINES[ei];
+                boolean selected = e[0].equals(engine());
+                LinearLayout cell = row();
+                cell.setPadding(dp(8), dp(11), dp(8), dp(11));
+                if (selected) {
+                    GradientDrawable sel = new GradientDrawable();
+                    sel.setColor(Color.parseColor("#2A1E52"));
+                    sel.setCornerRadius(dp(18));
+                    cell.setBackground(sel);
+                }
+                cell.addView(iconTile(ENGINE_ICONS[ei],
+                                selected ? VIOLET : MUTED, CARD2),
+                        new LinearLayout.LayoutParams(dp(44), dp(44)));
+                TextView name = tv(e[1], 15,
+                        selected ? TXT : Color.parseColor("#D9D2F2"), true);
+                name.setPadding(0, 0, dp(14), 0);
+                cell.addView(name, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                cell.addView(new UiViews.RadioView(this, selected),
+                        new LinearLayout.LayoutParams(dp(28), dp(28)));
+                cell.setOnClickListener(v -> {
+                    prefs().edit().putString("engine", e[0]).apply();
+                    showTab(1);
+                });
+                group.addView(cell);
+                if (gi < grp.length - 1) {
+                    View d = new View(this);
+                    d.setBackgroundColor(Color.parseColor("#2A2050"));
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
+                    dlp.setMargins(dp(60), 0, dp(8), 0);
+                    group.addView(d, dlp);
+                }
             }
-            cell.addView(iconTile(ENGINE_ICONS[ei],
-                            selected ? VIOLET : MUTED, CARD2),
-                    new LinearLayout.LayoutParams(dp(46), dp(46)));
-            TextView name = tv(e[1], 15, selected ? TXT : Color.parseColor("#D9D2F2"), true);
-            name.setPadding(0, 0, dp(14), 0);
-            cell.addView(name, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            cell.addView(new UiViews.RadioView(this, selected),
-                    new LinearLayout.LayoutParams(dp(28), dp(28)));
-            cell.setOnClickListener(v -> {
-                prefs().edit().putString("engine", e[0]).apply();
-                showTab(1);
-            });
-            group.addView(cell);
-            if (ei < ENGINES.length - 1) {
-                View d = new View(this);
-                d.setBackgroundColor(Color.parseColor("#2A2050"));
-                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1)));
-                dlp.setMargins(dp(60), 0, dp(8), 0);
-                group.addView(d, dlp);
-            }
+            page.addView(group);
         }
-        page.addView(group);
 
         // Selected engine description, quiet.
         for (String[] e : ENGINES) {
@@ -1143,6 +1161,15 @@ public class MainActivity extends Activity {
                 + "رمزت فقط در صفحه‌ی خود موزیلا وارد می‌شود.", 12, MUTED, false);
         note.setPadding(0, dp(4), 0, dp(10));
         box.addView(note);
+        String ffErr = !VpnEngineService.firefoxLastError.isEmpty()
+                ? VpnEngineService.firefoxLastError
+                : prefs().getString("firefox_last_error", "");
+        if (!ffErr.isEmpty()) {
+            TextView err = tv("آخرین خطا: " + ffErr, 12,
+                    Color.parseColor("#FF9D9D"), false);
+            err.setPadding(0, 0, 0, dp(10));
+            box.addView(err);
+        }
         if (!VpnEngineService.firefoxQuota.isEmpty()) {
             TextView q = tv("سهمیه‌ی باقی‌مانده: " + VpnEngineService.firefoxQuota,
                     13, VIOLET, true);
@@ -1174,15 +1201,31 @@ public class MainActivity extends Activity {
         String[][] countries = {{"", "خودکار"}, {"US", "آمریکا"}, {"DE", "آلمان"},
                 {"GB", "بریتانیا"}, {"NL", "هلند"}, {"FR", "فرانسه"},
                 {"JP", "ژاپن"}, {"CA", "کانادا"}, {"AU", "استرالیا"}};
-        for (String[] c : countries) {
-            TextView row = tv((c[0].equals(country) ? "● " : "○ ") + c[1],
-                    13, c[0].equals(country) ? VIOLET : MUTED, false);
-            row.setPadding(dp(6), dp(5), dp(6), dp(5));
-            row.setOnClickListener(v -> {
-                prefs().edit().putString("firefox_country", c[0]).apply();
-                showTab(1);
-            });
-            box.addView(row);
+        // Country chips, 3 per row (v3.2 tidy).
+        for (int i = 0; i < countries.length; i += 3) {
+            LinearLayout chipRow = row();
+            for (int j = i; j < Math.min(i + 3, countries.length); j++) {
+                String[] c = countries[j];
+                boolean sel = c[0].equals(country);
+                TextView chip = tv(c[1], 13, sel ? Color.WHITE : MUTED, sel);
+                chip.setGravity(Gravity.CENTER);
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(sel ? VIOLET_DEEP : CARD2);
+                bg.setCornerRadius(dp(999));
+                bg.setStroke(Math.max(1, dp(1)), sel ? VIOLET_DEEP : BORDER);
+                chip.setBackground(bg);
+                chip.setPadding(dp(8), dp(9), dp(8), dp(9));
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                clp.setMargins(dp(4), dp(4), dp(4), dp(4));
+                chip.setLayoutParams(clp);
+                chip.setOnClickListener(v -> {
+                    prefs().edit().putString("firefox_country", c[0]).apply();
+                    showTab(1);
+                });
+                chipRow.addView(chip);
+            }
+            box.addView(chipRow);
         }
         return box;
     }
@@ -1228,6 +1271,7 @@ public class MainActivity extends Activity {
         });
         page.addView(pageHeader("تنظیمات پیشرفته", "موتور اتصال", back));
 
+        page.addView(sectionLabel("اتصال"));
         LinearLayout scanLabel = row();
         scanLabel.setPadding(dp(20), dp(6), dp(20), dp(6));
         IconView radar = new IconView(this, IconView.SCAN, VIOLET);
@@ -1283,6 +1327,7 @@ public class MainActivity extends Activity {
         }
         page.addView(group);
 
+        page.addView(sectionLabel("کشور خروجی"));
         // Psiphon exit country selector (expandable).
         LinearLayout regionCard = card();
         regionCard.setPadding(dp(18), dp(8), dp(18), dp(8));
@@ -1343,6 +1388,7 @@ public class MainActivity extends Activity {
         }
         page.addView(regionCard);
 
+        page.addView(sectionLabel("برنامه"));
         // Language selector (v2.9): Persian default, English optional.
         LinearLayout langLabel = row();
         langLabel.setPadding(dp(20), dp(14), dp(20), dp(6));

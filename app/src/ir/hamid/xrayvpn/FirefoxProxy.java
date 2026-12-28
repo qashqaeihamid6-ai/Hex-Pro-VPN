@@ -36,6 +36,8 @@ public final class FirefoxProxy {
     private ExecutorService pool;
     private volatile boolean running = false;
     public volatile int port = 0;
+    /** Last upstream CONNECT outcome for diagnostics (no credentials). */
+    public volatile String lastConnect = "";
 
     public FirefoxProxy(FirefoxServers.Server server, PassProvider passes) {
         this.server = server;
@@ -132,16 +134,27 @@ public final class FirefoxProxy {
         }
     }
 
-    /** TLS to Fastly server + CONNECT; one retry on refused pass. */
+    public static int parseStatus(String head) {
+        if (head == null) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("HTTP/[0-9.]+ (\\d{3})").matcher(head);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    /** TLS to Fastly + CONNECT; retry refused pass, then port 443. */
     private Socket dialUpstream(String host, int targetPort) throws Exception {
-        for (int attempt = 0; attempt < 2; attempt++) {
+        int[] ports = server.port == 443 ? new int[]{443}
+                : new int[]{server.port, 443};
+        for (int upPort : ports) {
+          for (int attempt = 0; attempt < 2; attempt++) {
             String token = passes.passToken();
             Socket raw = new Socket();
-            raw.connect(new InetSocketAddress(server.hostname, server.port), 12000);
+            try {
+            raw.connect(new InetSocketAddress(server.hostname, upPort), 10000);
             raw.setSoTimeout(15000);
             SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
             SSLSocket tls = (SSLSocket) f.createSocket(raw, server.hostname,
-                    server.port, true);
+                    upPort, true);
             SSLParameters params = tls.getSSLParameters();
             params.setServerNames(java.util.Collections.singletonList(
                     new SNIHostName(server.hostname)));
@@ -157,13 +170,24 @@ public final class FirefoxProxy {
             o.write(req.getBytes(StandardCharsets.UTF_8));
             o.flush();
             String respHead = readHead(tls.getInputStream());
-            if (respHead != null && respHead.contains(" 200")) return tls;
+            int status = parseStatus(respHead);
+            lastConnect = server.hostname + ":" + upPort + " CONNECT "
+                    + (status > 0 ? status : "no-response");
+            if (status == 200) return tls;
             try { tls.close(); } catch (Exception ignored) {}
-            if (respHead != null && respHead.contains("401") && attempt == 0) {
+            if (status == 401 && attempt == 0) {
                 passes.passRefused(token);
                 continue;
             }
-            return null;
+            break; // try next port
+            } catch (Exception e) {
+                lastConnect = server.hostname + ":" + upPort + " "
+                        + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : " " + e.getMessage());
+                try { raw.close(); } catch (Exception ignored) {}
+                break;
+            }
+          }
         }
         return null;
     }

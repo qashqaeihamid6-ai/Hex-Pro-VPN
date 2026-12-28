@@ -7,6 +7,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -43,6 +45,37 @@ public final class FirefoxAuth {
     }
 
     private FirefoxAuth() {}
+
+    /** v3.2: stage-tagged failure so UI/diag pinpoint where Firefox died:
+     *  login|token|guardian|servers|probe|connect|exit. */
+    public static final class StageException extends Exception {
+        public final String stage; public final int code;
+        public StageException(String stage, int code, String detail) {
+            super(describe(stage, code, detail)); this.stage = stage; this.code = code;
+        }
+    }
+    public static String stageLabelFa(String stage) {
+        switch (stage == null ? "" : stage) {
+            case "login": return "ورود موزیلا";
+            case "token": return "گرفتن توکن موزیلا";
+            case "guardian": return "مجوز فایرفاکس (Guardian)";
+            case "servers": return "لیست سرورهای فایرفاکس";
+            case "probe": return "بررسی سرورهای فایرفاکس";
+            case "connect": return "اتصال به سرور فایرفاکس";
+            case "exit": return "بررسی خروجی فایرفاکس";
+            default: return "فایرفاکس";
+        }
+    }
+    public static String describe(String stage, int code, String detail) {
+        return "[firefox:" + stage + "] " + I18n.t(stageLabelFa(stage))
+                + (code > 0 ? " (HTTP " + code + ")" : "")
+                + (detail == null || detail.isEmpty() ? "" : ": " + detail);
+    }
+    public static boolean shouldRetry(int code) {
+        return code == 408 || code == 502 || code == 503 || code == 504;
+    }
+    /** Local SOCKS of a running engine (control-plane fallback); 0 = none. */
+    public static volatile int controlSocksPort = 0;
 
     public static boolean isSessionToken(String s) {
         return s != null && s.trim().matches("[0-9a-fA-F]{64}");
@@ -132,7 +165,15 @@ public final class FirefoxAuth {
 
     static Resp http(String method, String url, String body,
                      Map<String, String> headers) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        return http(method, url, body, headers, 0);
+    }
+
+    static Resp http(String method, String url, String body,
+                     Map<String, String> headers, int socksPort) throws Exception {
+        HttpURLConnection c = socksPort > 0
+                ? (HttpURLConnection) new URL(url).openConnection(new Proxy(
+                        Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", socksPort)))
+                : (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(20000);
         c.setRequestMethod(method);
@@ -169,10 +210,42 @@ public final class FirefoxAuth {
         return r;
     }
 
+    /** Retry transient failures; if direct is blocked (IO/406/451) and a
+     *  local engine SOCKS is up, retry control-plane through it once. */
+    static Resp httpRetry(String stage, String method, String url, String body,
+                          Map<String, String> headers) throws Exception {
+        Exception lastIo = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                Resp r = http(method, url, body, headers);
+                if ((r.code == 406 || r.code == 451) && controlSocksPort > 0) {
+                    try {
+                        Resp via = http(method, url, body, headers, controlSocksPort);
+                        if (via.code != 406 && via.code != 451) return via;
+                    } catch (Exception ignored) {}
+                    return r;
+                }
+                if (!shouldRetry(r.code) || attempt == 2) return r;
+            } catch (java.io.IOException e) {
+                lastIo = e;
+                if (attempt == 2) break;
+            }
+            try { Thread.sleep(800L * (attempt + 1)); } catch (Exception ignored) {}
+        }
+        if (controlSocksPort > 0) {
+            try { return http(method, url, body, headers, controlSocksPort); }
+            catch (Exception ignored) {}
+        }
+        String host = new URL(url).getHost();
+        throw new StageException(stage, 0, host + " "
+                + (lastIo == null ? "" : lastIo.getClass().getSimpleName()
+                   + (lastIo.getMessage() == null ? "" : " " + lastIo.getMessage())));
+    }
+
     /** Mint FxA OAuth access token from session token. */
     public static String mintAccessToken(String sessionToken) throws Exception {
         if (!isSessionToken(sessionToken)) {
-            throw new Exception(I18n.t("اول با حساب موزیلا وارد شو"));
+            throw new StageException("login", 0, I18n.t("اول با حساب موزیلا وارد شو"));
         }
         String body = "{\"client_id\":\"" + CLIENT_ID
                 + "\",\"grant_type\":\"fxa-credentials\",\"scope\":\"" + SCOPES
@@ -183,7 +256,7 @@ public final class FirefoxAuth {
             Map<String, String> h = new HashMap<>();
             h.put("Authorization", hawkHeader("POST", FXA_API + "/oauth/token",
                     body, creds[0], creds[1], ts, nonce()));
-            Resp r = http("POST", FXA_API + "/oauth/token", body, h);
+            Resp r = httpRetry("token", "POST", FXA_API + "/oauth/token", body, h);
             JSONObject o = new JSONObject(r.body.isEmpty() ? "{}" : r.body);
             if (r.code == 200 && o.has("access_token")) {
                 return o.getString("access_token");
@@ -193,34 +266,29 @@ public final class FirefoxAuth {
                 ts = o.getLong("serverTime");
                 continue;
             }
-            if (errno == 110) throw new Exception(
+            if (errno == 110) throw new StageException("login", r.code,
                     I18n.t("نشست موزیلا تمام شده؛ دوباره وارد شو"));
-            if (r.code == 406) throw new Exception(
-                    I18n.t("موزیلا درخواست را رد کرد (406)؛ شبکه را عوض کن یا بعداً تلاش کن"));
-            throw new Exception(I18n.t("گرفتن توکن موزیلا ناموفق بود (HTTP ")
-                    + r.code + ")");
+            if (r.code == 406) throw new StageException("token", 406,
+                    I18n.t("موزیلا درخواست را رد کرد؛ شبکه را عوض کن یا اول با موتور دیگری وصل شو"));
+            throw new StageException("token", r.code, "errno=" + errno);
         }
-        throw new Exception(I18n.t("گرفتن توکن موزیلا ناموفق بود"));
+        throw new StageException("token", 0, "");
     }
 
     /** Guardian ProxyPass + quota from X-Quota-* headers. */
     public static Pass fetchPass(String accessToken) throws Exception {
         Map<String, String> h = new HashMap<>();
         h.put("Authorization", "Bearer " + accessToken);
-        Resp r = http("GET", GUARDIAN + "/api/v1/fpn/token", null, h);
-        if (r.code == 401) throw new Exception(I18n.t("ورود موزیلا رد شد؛ دوباره وارد شو"));
-        if (r.code == 403) throw new Exception(
-                I18n.t("این حساب موزیلا به VPN فایرفاکس دسترسی ندارد"));
-        if (r.code == 429) throw new Exception(
-                I18n.t("سهمیه‌ی ماهانه‌ی فایرفاکس (۵۰ گیگ) تمام شده"));
-        if (r.code == 451) throw new Exception(
-                I18n.t("VPN فایرفاکس در این منطقه در دسترس نیست؛ اول با موتور دیگری وصل شو"));
-        if (r.code != 200) throw new Exception(
-                I18n.t("دریافت مجوز فایرفاکس ناموفق بود (HTTP ") + r.code + ")");
+        Resp r = httpRetry("guardian", "GET", GUARDIAN + "/api/v1/fpn/token", null, h);
+        if (r.code == 401) throw new StageException("guardian", 401, I18n.t("ورود موزیلا رد شد؛ دوباره وارد شو"));
+        if (r.code == 403) throw new StageException("guardian", 403, I18n.t("این حساب موزیلا به VPN فایرفاکس دسترسی ندارد"));
+        if (r.code == 429) throw new StageException("guardian", 429, I18n.t("سهمیه‌ی ماهانه‌ی فایرفاکس (۵۰ گیگ) تمام شده"));
+        if (r.code == 451) throw new StageException("guardian", 451, I18n.t("VPN فایرفاکس در این منطقه در دسترس نیست؛ اول با موتور دیگری وصل شو"));
+        if (r.code != 200) throw new StageException("guardian", r.code, "");
         JSONObject o = new JSONObject(r.body);
         Pass p = new Pass();
         p.token = o.optString("token", "");
-        if (p.token.isEmpty()) throw new Exception(I18n.t("مجوز فایرفاکس خالی برگشت"));
+        if (p.token.isEmpty()) throw new StageException("guardian", r.code, I18n.t("مجوز خالی برگشت"));
         p.expiresAtSec = jwtExp(p.token);
         parseQuota(p, r.headers);
         return p;
