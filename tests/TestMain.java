@@ -337,6 +337,23 @@ public class TestMain {
         check("v34 auto masque timeouts >=60s", timeoutsOk);
         check("v34 i18n unlimited", I18n.has("نامحدود"));
         check("v34 pingMedian empty -1", NetUtil.pingMedian(1,0)==-1);
+        // v4.0 country latency model
+        check("v40 band green", CountryLatency.band(99)==0 && CountryLatency.band(149)==0);
+        check("v40 band yellow", CountryLatency.band(150)==1 && CountryLatency.band(299)==1);
+        check("v40 band red", CountryLatency.band(300)==2);
+        check("v40 band gray", CountryLatency.band(-1)==3 && CountryLatency.band(-2)==3);
+        CountryLatency.Entry e1=new CountryLatency.Entry("NL"); e1.ms=107;
+        CountryLatency.Entry e2=new CountryLatency.Entry("JP"); e2.ms=-1;
+        CountryLatency.Entry e3=new CountryLatency.Entry("BG"); e3.ms=99;
+        java.util.List<CountryLatency.Entry> cl=java.util.Arrays.asList(e1,e2,e3);
+        java.util.Collections.sort(cl, CountryLatency::compare);
+        check("v40 sort fastest first failed last", cl.get(0).code.equals("BG") && cl.get(2).code.equals("JP"));
+        check("v40 search en", CountryLatency.matches("NL","nether"));
+        check("v40 search code", CountryLatency.matches("NL","nl"));
+        check("v40 search fa", CountryLatency.matches("NL","هلند"));
+        check("v40 auto name", CountryLatency.name("",true).equals("Automatic"));
+        check("v40 flag", CountryLatency.flagEmoji("NL").length()>0);
+        check("v40 i18n nav", I18n.has("خانه") && I18n.has("ابزارها") && I18n.has("تنظیمات"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

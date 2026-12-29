@@ -16,7 +16,7 @@
 #   ANDROID_JAR  (default: $TOOLCHAIN/android-sdk/platforms/android-34/android.jar)
 #   XRAY_DIR     (default: ../vpn-app-xray/xray)
 #   KEYSTORE     (default: build.keystore)
-#   OUTPUT_APK   (default: ~/workspace/your_files/HamidVPN-Pro-v3.4.apk)
+#   OUTPUT_APK   (default: ~/workspace/your_files/HamidVPN-Pro-v4.0.apk)
 set -e
 cd "$(dirname "$0")"
 
@@ -35,7 +35,7 @@ BT="${BUILD_TOOLS:-${BT:-$PWD/../vpn-app-xray/android-sdk/build-tools/35.0.0}}"
 ANDROID_JAR="${ANDROID_JAR:-$TOOLCHAIN/android-sdk/platforms/android-34/android.jar}"
 XRAY="${XRAY_DIR:-${XRAY:-$PWD/../vpn-app-xray/xray}}"
 KEYSTORE="${KEYSTORE:-build.keystore}"
-OUTPUT_APK="${OUTPUT_APK:-$HOME/workspace/your_files/HamidVPN-Pro-v3.4.apk}"
+OUTPUT_APK="${OUTPUT_APK:-$HOME/workspace/your_files/HamidVPN-Pro-v4.0.apk}"
 
 rm -rf build && mkdir -p build/compiled-res build/classes build/dex
 "$BT/aapt2" compile --dir app/res -o build/compiled-res/res.zip

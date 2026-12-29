@@ -29,9 +29,9 @@ public class UiViews {
 
     public static int accentFor(int state) {
         switch (state) {
-            case STATE_ON: return Color.parseColor("#2FE6C8");
-            case STATE_CONNECTING: return Color.parseColor("#6EC3FF");
-            default: return Color.parseColor("#B79CFF");
+            case STATE_ON: return Color.parseColor("#35E9BB");
+            case STATE_CONNECTING: return Color.parseColor("#55B8FF");
+            default: return Color.parseColor("#B99AFF");
         }
     }
 
@@ -78,7 +78,7 @@ public class UiViews {
                     return new int[]{0xFF020A1C, 0xFF0A2A5E, 0xFF1D5FA8,
                             0xFF123A6E, 0xFF0A2748, 0xFF05162B, 0xFFCFE9FF};
                 default:
-                    return new int[]{0xFF0B0714, 0xFF2A1650, 0xFF6D3BD1,
+                    return new int[]{0xFF080A14, 0xFF2A1650, 0xFF6D3BD1,
                             0xFF3B2270, 0xFF241447, 0xFF120A28, 0xFFE3D7FF};
             }
         }

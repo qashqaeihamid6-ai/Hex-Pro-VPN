@@ -1,3 +1,69 @@
+# Hex Pro VPN 4.0 — UI redesign (2026-12-29)
+
+VersionCode 19, versionName 4.0, minSdk 24. Same package
+(`ir.hamid.xrayvpn`) and signing keystore, installs over 3.4
+preserving data. Output APK: `HamidVPN-Pro-v4.0.apk`.
+Tests: 210/210 JVM.
+
+Changes (owner design spec):
+- Decluttered home: logo + settings gear header, dark mountain
+  gradient, glass hex connect button (176dp, soft glow), short
+  status, one server card (flag/country/engine/ping), combined
+  download/upload card with subtle spark chart, collapsible tech
+  info (Pro). Empty chart, zero speed, empty IP/ping hidden while
+  disconnected.
+- Fixed palette: bg #080A14, cards #141625, brand #9061FF,
+  lilac #B99AFF, success #35E9BB, connecting #55B8FF,
+  error #FF647C, text #F5F5FA, muted #989DB5.
+- Bottom nav reduced to 4: Home, Profiles, Tools (speed test,
+  diagnostics/log, guide), Settings. Engines moved to a bottom
+  sheet from the home server card: Smart choice (default,
+  recommended) + Manual with expandable Psiphon / WARP / other
+  families (one group open), info (i) explanations, engine
+  settings only after selection; scan/new-key stay in Settings.
+- Animations 200-350ms: logo/header fade, button press scale,
+  connecting orbit (existing), success haptic + pulse, page
+  fade/slide.
+- Standards: 20dp page margins, 12dp card gaps, 20dp card
+  radius, 24dp icons, 1dp borders. System fonts kept
+  (Vazirmatn/Inter not bundled).
+- Firefox countries screen (new activity): fa/en search,
+  automatic first (recommended), flag + name + ping rows sorted
+  fastest first, ping bands green <150 / yellow 150-299 /
+  red >=300 / gray no-response at the end, retest button,
+  purple selected highlight, confirm button. Ping is the best
+  TCP connect of up to 2 sampled servers per country.
+- Simple / Pro user mode toggle in Settings; Simple is default
+  (one-tap, clean), Pro shows banner, speed row and tech info.
+
+Deferred: AMOLED theme, accent picker, IP hide eye, home
+widget, Quick Settings tile, connection history, bundled fonts.
+
+## نسخه ۴.۰ — بازطراحی رابط کاربری
+
+نسخه ۴.۰ (versionCode 19)، حداقل اندروید ۲۴، همان پکیج و
+کلید امضا؛ روی ۳.۴ نصب می‌شود. تست‌ها: ۲۱۰/۲۱۰.
+
+- خانه‌ی خلوت: هدر با لوگو و چرخ‌دنده‌ی تنظیمات، پس‌زمینه‌ی
+  کوهستان تیره، دکمه‌ی شش‌ضلعی شیشه‌ای، وضعیت کوتاه، کارت
+  سرور (پرچم، کشور، موتور، پینگ)، کارت مشترک دانلود/آپلود
+  با نمودار ظریف و اطلاعات فنی بازشونده. وقتی قطع است نمودار
+  خالی، سرعت صفر و IP/پینگ خالی نمایش داده نمی‌شود.
+- پالت رنگ ثابت بنفش تیره طبق مشخصات مالک.
+- نوار پایین چهار گزینه: خانه، پروفایل‌ها، ابزارها، تنظیمات.
+  موتورها در پنل کشویی از کارت سرور خانه: انتخاب هوشمند
+  (پیش‌فرض و پیشنهادی) و انتخاب دستی با خانواده‌های
+  بازشونده‌ی سایفون/وارپ/سایر، توضیح با آیکون اطلاعات و
+  تنظیمات هر موتور فقط بعد از انتخاب آن.
+- انیمیشن‌های ۲۰۰ تا ۳۵۰ میلی‌ثانیه و حالت ساده/حرفه‌ای
+  (پیش‌فرض ساده).
+- صفحه‌ی کشورهای فایرفاکس: جست‌وجوی فارسی/انگلیسی، انتخاب
+  خودکار اول، پرچم و نام و پینگ مرتب از کمترین، رنگ‌بندی
+  پینگ، تست مجدد، هایلایت بنفش و دکمه‌ی تأیید.
+
+موارد به‌تعویق‌افتاده: تم AMOLED، انتخاب رنگ، مخفی‌کردن IP،
+ویجت، دکمه‌ی Quick Settings، تاریخچه‌ی اتصال و فونت داخلی.
+
 # Hex Pro VPN 3.4 — bug-list round (2026-12-29, rebuilt same version)
 
 VersionCode 18 / versionName 3.4 unchanged. Owner bug list fixed:

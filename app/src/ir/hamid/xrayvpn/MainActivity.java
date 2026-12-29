@@ -68,17 +68,17 @@ public class MainActivity extends Activity {
     static final String COPYRIGHT = "© Hamid Qashqaei";
 
     // v2.7 violet-glass design system
-    private static final int BG = Color.parseColor("#0B0714");
-    private static final int CARD = Color.parseColor("#171126");
-    private static final int CARD2 = Color.parseColor("#1E1738");
-    private static final int BORDER = Color.parseColor("#33265E");
-    private static final int VIOLET = Color.parseColor("#B79CFF");
-    private static final int VIOLET_DEEP = Color.parseColor("#8B5CF6");
-    private static final int TEAL = Color.parseColor("#2FE6C8");
-    private static final int BLUE = Color.parseColor("#6EC3FF");
-    private static final int TXT = Color.parseColor("#F5F2FF");
-    private static final int MUTED = Color.parseColor("#A79FC0");
-    private static final int FAINT = Color.parseColor("#6E6590");
+    private static final int BG = Color.parseColor("#080A14");
+    private static final int CARD = Color.parseColor("#141625");
+    private static final int CARD2 = Color.parseColor("#1B1E33");
+    private static final int BORDER = Color.parseColor("#2A2E4A");
+    private static final int VIOLET = Color.parseColor("#B99AFF");
+    private static final int VIOLET_DEEP = Color.parseColor("#9061FF");
+    private static final int TEAL = Color.parseColor("#35E9BB");
+    private static final int BLUE = Color.parseColor("#55B8FF");
+    private static final int TXT = Color.parseColor("#F5F5FA");
+    private static final int MUTED = Color.parseColor("#989DB5");
+    private static final int FAINT = Color.parseColor("#6E7390");
 
     private FrameLayout content;
     private LinearLayout navBar;
@@ -127,6 +127,13 @@ public class MainActivity extends Activity {
     // for that single connection only, never written to prefs, so
     // the user's saved scan mode is unchanged afterwards.
     private String pendingScanOverride;
+    // v4.0: Simple (default) / Pro mode, engine sheet state, tech panel.
+    private boolean techOpen = false;
+    private String openFamily = null;
+    private boolean manualOpen = false;
+    private Dialog engineDialog;
+    private LinearLayout trafficCard, homeSpeedRow;
+    private boolean proMode() { return prefs().getBoolean("pro_mode", false); }
     // Home speed row, kept so a finished test updates its label.
     private TextView homeSpeedLabelTv;
 
@@ -336,11 +343,11 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setLayoutDirection(dir());
-        c.setBackground(glassBg(CARD, 26, BORDER));
+        c.setBackground(glassBg(CARD, 20, BORDER));
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(16), dp(6), dp(16), dp(6));
+        lp.setMargins(dp(20), dp(6), dp(20), dp(6));
         c.setLayoutParams(lp);
         return c;
     }
@@ -505,13 +512,16 @@ public class MainActivity extends Activity {
     // ---------- navigation ----------
 
     private LinearLayout buildNav() {
-        String[] labels = {"VPN", "موتورها", "تست سرعت", "راهنما", "پروفایل", "لاگ"};
-        int[] icons = {IconView.SHIELD, IconView.ENGINE, IconView.GAUGE,
-                IconView.GUIDE, IconView.PROFILE, IconView.LOG};
+        // v4.0: four tabs only. Engines live in a bottom sheet from
+        // the home server card; speed/log/guide under Tools.
+        String[] labels = {"خانه", "پروفایل‌ها", "ابزارها", "تنظیمات"};
+        int[] icons = {IconView.SHIELD, IconView.PROFILE, IconView.GAUGE,
+                IconView.SLIDERS};
+        final int[] targets = {0, 4, 6, 1};
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setLayoutDirection(dir());
-        nav.setBackground(glassBg(Color.parseColor("#E61B1530"), 28, BORDER));
+        nav.setBackground(glassBg(Color.parseColor("#E6141625"), 28, BORDER));
         nav.setPadding(dp(6), dp(6), dp(6), dp(6));
         nav.setElevation(dp(12));
         for (int i = 0; i < labels.length; i++) {
@@ -545,10 +555,10 @@ public class MainActivity extends Activity {
             labelLp.gravity = Gravity.CENTER_HORIZONTAL;
             item.addView(label, labelLp);
             item.setPadding(0, dp(4), 0, dp(4));
-            item.setTag(new Object[]{icon, label, icons[i], glowLine});
+            item.setTag(new Object[]{icon, label, icons[i], glowLine, targets[i]});
             item.setOnClickListener(v -> {
-                if (idx == 1) advancedOpen = false;
-                showTab(idx);
+                advancedOpen = targets[idx] == 1;
+                showTab(targets[idx]);
             });
             nav.addView(item, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -560,7 +570,9 @@ public class MainActivity extends Activity {
         int accent = tab == 0 ? UiViews.accentFor(homeState()) : VIOLET;
         for (int i = 0; i < navBar.getChildCount(); i++) {
             Object[] pair = (Object[]) navBar.getChildAt(i).getTag();
-            boolean sel = i == tab;
+            int tgt = (Integer) pair[4];
+            boolean sel = tgt == tab || (tgt == 6 && (tab == 2 || tab == 3 || tab == 5))
+                    || (tgt == 1 && tab == 1);
             int color = sel ? accent : FAINT;
             ((IconView) pair[0]).setIcon((Integer) pair[2], color);
             TextView label = (TextView) pair[1];
@@ -603,7 +615,15 @@ public class MainActivity extends Activity {
             case 3: content.addView(guideTab()); break;
             case 4: content.addView(profilesTab()); break;
             case 5: content.addView(logTab()); break;
+            case 6: content.addView(toolsTab()); break;
             default: content.addView(homeTab()); break;
+        }
+        // v4.0 page transition: fade + gentle slide (250ms).
+        View page = content.getChildAt(0);
+        if (page != null) {
+            page.setAlpha(0f);
+            page.setTranslationY(dp(14));
+            page.animate().alpha(1f).translationY(0f).setDuration(250).start();
         }
         lastHomeState = -1;
         refreshHome();
@@ -639,7 +659,7 @@ public class MainActivity extends Activity {
         View spacer = new View(this);
         head.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
         pillBox = row();
-        pillBox.setBackground(glassBg(Color.parseColor("#CC171126"), 999, BORDER));
+        pillBox.setBackground(glassBg(Color.parseColor("#CC141625"), 999, BORDER));
         pillBox.setPadding(dp(13), dp(7), dp(13), dp(7));
         statusPillTv = tv("قطع است", 12, VIOLET, true);
         pillBox.addView(statusPillTv);
@@ -648,14 +668,27 @@ public class MainActivity extends Activity {
         pilp.setMargins(0, 0, dp(6), 0);
         pillBox.addView(pillIcon, pilp);
         head.addView(pillBox);
+        FrameLayout gear = circleBtn(IconView.SLIDERS, VIOLET);
+        LinearLayout.LayoutParams gearLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        gearLp.setMargins(0, 0, dp(10), 0);
+        gear.setLayoutParams(gearLp);
+        gear.setOnClickListener(v -> { advancedOpen = true; showTab(1); });
+        head.addView(gear);
         heroCol.addView(head);
+        head.setAlpha(0f);
+        head.animate().alpha(1f).setDuration(350).start();
 
         powerView = new UiViews.HexPowerView(this);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(196), dp(196));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(176), dp(176));
         plp.gravity = Gravity.CENTER_HORIZONTAL;
         plp.setMargins(0, dp(16), 0, dp(2));
         powerView.setLayoutParams(plp);
-        powerView.setOnClickListener(v -> onPower());
+        powerView.setOnClickListener(v -> {
+            v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(110)
+                    .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
+                            .setDuration(180).start()).start();
+            onPower();
+        });
         heroCol.addView(powerView);
 
         statusTv = tv("آماده برای اتصال", 27, TXT, true);
@@ -712,10 +745,7 @@ public class MainActivity extends Activity {
         ipLabel.setPadding(0, 0, dp(8), 0);
         engineRow.addView(ipLabel);
         server.addView(engineRow);
-        server.setOnClickListener(v -> {
-            advancedOpen = false;
-            showTab(1);
-        });
+        server.setOnClickListener(v -> showEngineSheet());
         page.addView(server);
 
         // Lowest-ping card (hidden while connecting, stage card shows).
@@ -798,6 +828,7 @@ public class MainActivity extends Activity {
 
         // Combined traffic card: download (teal) + upload (violet).
         LinearLayout traffic = card();
+        trafficCard = traffic;
         LinearLayout trafficRow = row();
         trafficRow.setGravity(Gravity.TOP);
         LinearLayout downCell = trafficCell(true);
@@ -817,6 +848,7 @@ public class MainActivity extends Activity {
 
         // Quiet speed-test row.
         LinearLayout speedRow = row();
+        homeSpeedRow = speedRow;
         speedRow.setGravity(Gravity.CENTER);
         speedRow.setPadding(dp(16), dp(12), dp(16), dp(6));
         IconView gaugeIcon = new IconView(this, IconView.GAUGE, MUTED);
@@ -831,6 +863,27 @@ public class MainActivity extends Activity {
         speedRow.setOnClickListener(v -> showTab(2));
         page.addView(speedRow);
 
+        if (proMode()) {
+            LinearLayout tech = card();
+            LinearLayout techHead = row();
+            TextView techTitle = tv("اطلاعات فنی", 14, TXT, true);
+            techHead.addView(techTitle, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            techHead.addView(new IconView(this,
+                    techOpen ? IconView.CHEV_U : IconView.CHEV_D, FAINT),
+                    new LinearLayout.LayoutParams(dp(18), dp(18)));
+            tech.addView(techHead);
+            if (techOpen) {
+                TextView techBody = tv(I18n.t("موتور: ") + I18n.t(engineLabelOf(engine()))
+                        + "\n" + I18n.t("حالت اسکن: ") + scanMode()
+                        + "\n" + I18n.t("نسخه: ") + appVersionName(), 12, MUTED, false);
+                techBody.setPadding(0, dp(8), 0, 0);
+                techBody.setLineSpacing(dp(4), 1f);
+                tech.addView(techBody);
+            }
+            tech.setOnClickListener(v -> { techOpen = !techOpen; showTab(0); });
+            page.addView(tech);
+        }
         page.addView(linksRow());
         page.addView(copyright());
         return scroll(page);
@@ -899,9 +952,28 @@ public class MainActivity extends Activity {
         int state = homeState();
         int accent = UiViews.accentFor(state);
         if (state != lastHomeState) {
+            if (state == UiViews.STATE_ON && lastHomeState >= 0 && powerView != null) {
+                powerView.performHapticFeedback(
+                        android.view.HapticFeedbackConstants.CONFIRM);
+                powerView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(160)
+                        .withEndAction(() -> powerView.animate().scaleX(1f)
+                                .scaleY(1f).setDuration(200).start()).start();
+            }
             lastHomeState = state;
             applyNav();
         }
+        // v4.0 declutter: no empty chart/speed/IP/ping while off;
+        // Simple mode also hides banner + speed row.
+        boolean showStats = running || connecting;
+        if (trafficCard != null)
+            trafficCard.setVisibility(showStats ? View.VISIBLE : View.GONE);
+        if (homeSpeedRow != null)
+            homeSpeedRow.setVisibility(proMode() ? View.VISIBLE : View.GONE);
+        if (bannerBox != null && !proMode() && !connecting)
+            bannerBox.setVisibility(View.GONE);
+        if (pingTv != null) pingTv.setVisibility(showStats ? View.VISIBLE : View.GONE);
+        if (signalView != null) signalView.setVisibility(showStats ? View.VISIBLE : View.GONE);
+        if (ipTv != null) ipTv.setVisibility(showStats ? View.VISIBLE : View.GONE);
         heroView.setState(state);
         float prog = VpnEngineService.scanStageTotal > 0
                 ? (float) VpnEngineService.scanStageIndex
@@ -920,7 +992,7 @@ public class MainActivity extends Activity {
         statusPillTv.setTextColor(accent);
         pillIcon.setIcon(running ? IconView.SHIELD
                 : connecting ? IconView.SCAN : IconView.SHIELD, accent);
-        pillBox.setBackground(glassBg(Color.parseColor("#CC171126"), 999,
+        pillBox.setBackground(glassBg(Color.parseColor("#CC141625"), 999,
                 Color.argb(120, Color.red(accent), Color.green(accent),
                         Color.blue(accent))));
 
@@ -1148,6 +1220,171 @@ public class MainActivity extends Activity {
             IconView.INFINITY, IconView.ROUTE, IconView.LAYERS, IconView.KEY,
             IconView.TUNNEL, IconView.GLOBE, IconView.NODES};
 
+    // ---------- v4.0 tools tab ----------
+    private View toolsTab() {
+        LinearLayout page = new LinearLayout(this);
+        page.addView(pageHeader("ابزارها", "تست سرعت، عیب‌یابی و راهنما", null));
+        String[][] items = {
+                {"تست سرعت", "کیفیت اتصال در مسیر فعلی"},
+                {"لاگ و عیب‌یابی", "گزارش تشخیص و لاگ اتصال"},
+                {"راهنما", "آموزش و پرسش‌های پرتکرار"}};
+        int[] icons = {IconView.GAUGE, IconView.LOG, IconView.GUIDE};
+        int[] targets = {2, 5, 3};
+        LinearLayout group = card();
+        group.setPadding(dp(14), dp(4), dp(14), dp(4));
+        for (int i = 0; i < items.length; i++) {
+            final int tgt = targets[i];
+            LinearLayout cell = row();
+            cell.setPadding(dp(8), dp(13), dp(8), dp(13));
+            cell.addView(iconTile(icons[i], VIOLET, CARD2),
+                    new LinearLayout.LayoutParams(dp(46), dp(46)));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutDirection(dir());
+            texts.setPadding(0, 0, dp(14), 0);
+            texts.addView(tv(items[i][0], 15, TXT, true));
+            texts.addView(tv(items[i][1], 12, MUTED, false));
+            cell.addView(texts, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            cell.addView(new IconView(this, chevFwd(), FAINT),
+                    new LinearLayout.LayoutParams(dp(18), dp(18)));
+            cell.setOnClickListener(v -> showTab(tgt));
+            group.addView(cell);
+            if (i < items.length - 1) group.addView(divider());
+        }
+        page.addView(group);
+        page.addView(linksRow());
+        page.addView(copyright());
+        return scroll(page);
+    }
+
+    // ---------- v4.0 engine bottom sheet ----------
+    private void showEngineSheet() {
+        manualOpen = !"auto".equals(engine());
+        openFamily = null;
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setLayoutDirection(dir());
+        rebuildEngineSheet(content);
+        engineDialog = showSheet(content);
+    }
+
+    private void rebuildEngineSheet(LinearLayout content) {
+        content.removeAllViews();
+        TextView title = tv("تغییر موتور", 20, TXT, true);
+        title.setPadding(dp(4), dp(2), dp(4), dp(10));
+        content.addView(title);
+        // Smart choice (default, recommended)
+        boolean autoSel = "auto".equals(engine());
+        LinearLayout auto = row();
+        GradientDrawable abg = new GradientDrawable();
+        abg.setColor(Color.parseColor(autoSel ? "#2A1E52" : "#141625"));
+        abg.setCornerRadius(dp(20));
+        abg.setStroke(Math.max(1, dp(1)), autoSel ? VIOLET_DEEP : BORDER);
+        auto.setBackground(abg);
+        auto.setPadding(dp(16), dp(14), dp(16), dp(14));
+        auto.addView(iconTile(IconView.BOLT, VIOLET, CARD2),
+                new LinearLayout.LayoutParams(dp(46), dp(46)));
+        LinearLayout at = new LinearLayout(this);
+        at.setOrientation(LinearLayout.VERTICAL);
+        at.setLayoutDirection(dir());
+        at.setPadding(0, 0, dp(12), 0);
+        at.addView(tv("انتخاب هوشمند ⭐", 16, TXT, true));
+        at.addView(tv("بهترین مسیر را خودش پیدا می‌کند؛ پیشنهادی", 12, MUTED, false));
+        auto.addView(at, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        auto.addView(new UiViews.RadioView(this, autoSel),
+                new LinearLayout.LayoutParams(dp(28), dp(28)));
+        auto.setOnClickListener(v -> {
+            prefs().edit().putString("engine", "auto").apply();
+            if (engineDialog != null) engineDialog.dismiss();
+            showTab(0);
+        });
+        content.addView(auto);
+        // Manual toggle
+        LinearLayout manual = row();
+        manual.setPadding(dp(6), dp(16), dp(6), dp(8));
+        TextView mt = tv("انتخاب دستی", 15, TXT, true);
+        manual.addView(mt, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        manual.addView(new IconView(this,
+                manualOpen ? IconView.CHEV_U : IconView.CHEV_D, FAINT),
+                new LinearLayout.LayoutParams(dp(18), dp(18)));
+        manual.setOnClickListener(v -> {
+            manualOpen = !manualOpen;
+            rebuildEngineSheet(content);
+        });
+        content.addView(manual);
+        if (!manualOpen) return;
+        String[][] groups = {
+                {"خانواده‌ی سایفون", "psiphon", "psiphon-warp", "warp-psiphon"},
+                {"خانواده‌ی وارپ", "masque", "warp", "aether"},
+                {"موتورهای دیگر", "firefox", "xray"}};
+        for (String[] grp : groups) {
+            boolean open = grp[0].equals(openFamily);
+            LinearLayout head = row();
+            head.setPadding(dp(6), dp(10), dp(6), dp(6));
+            TextView ht = tv(grp[0], 13, open ? VIOLET : MUTED, true);
+            head.addView(ht, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            head.addView(new IconView(this,
+                    open ? IconView.CHEV_U : IconView.CHEV_D, FAINT),
+                    new LinearLayout.LayoutParams(dp(16), dp(16)));
+            head.setOnClickListener(v -> {
+                openFamily = open ? null : grp[0];
+                rebuildEngineSheet(content);
+            });
+            content.addView(head);
+            if (!open) continue;
+            for (int gi = 1; gi < grp.length; gi++) {
+                int ei = -1;
+                for (int k = 1; k < ENGINES.length; k++)
+                    if (ENGINES[k][0].equals(grp[gi])) ei = k;
+                if (ei < 0) continue;
+                final String[] e = ENGINES[ei];
+                boolean selected = e[0].equals(engine());
+                LinearLayout cell = row();
+                cell.setPadding(dp(10), dp(10), dp(10), dp(10));
+                if (selected) {
+                    GradientDrawable sel = new GradientDrawable();
+                    sel.setColor(Color.parseColor("#2A1E52"));
+                    sel.setCornerRadius(dp(16));
+                    cell.setBackground(sel);
+                }
+                cell.addView(iconTile(ENGINE_ICONS[ei],
+                                selected ? VIOLET : MUTED, CARD2),
+                        new LinearLayout.LayoutParams(dp(42), dp(42)));
+                TextView name = tv(e[1], 15, TXT, true);
+                name.setPadding(0, 0, dp(12), 0);
+                cell.addView(name, new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                FrameLayout info = circleBtn(IconView.INFO, FAINT);
+                info.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
+                info.setOnClickListener(v -> toast(e[2]));
+                cell.addView(info);
+                cell.addView(new UiViews.RadioView(this, selected),
+                        new LinearLayout.LayoutParams(dp(26), dp(26)));
+                cell.setOnClickListener(v -> {
+                    prefs().edit().putString("engine", e[0]).apply();
+                    rebuildEngineSheet(content);
+                });
+                content.addView(cell);
+            }
+        }
+        // Engine-specific settings only after selection.
+        if ("firefox".equals(engine())) {
+            enginesPage = content;
+            firefoxPanelView = firefoxPanel();
+            content.addView(firefoxPanelView);
+        }
+        LinearLayout done = primaryButton("تأیید انتخاب", -1);
+        done.setOnClickListener(v -> {
+            if (engineDialog != null) engineDialog.dismiss();
+            showTab(0);
+        });
+        content.addView(done);
+    }
+
     private View enginesTab() {
         LinearLayout page = new LinearLayout(this);
         UiViews.ArtView chip = new UiViews.ArtView(this, 0);
@@ -1160,7 +1397,7 @@ public class MainActivity extends Activity {
         GradientDrawable autoBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Color.parseColor(autoSel ? "#3D2A75" : "#241A47"),
-                        Color.parseColor(autoSel ? "#241A47" : "#171126")});
+                        Color.parseColor(autoSel ? "#241A47" : "#141625")});
         autoBg.setCornerRadius(dp(26));
         autoBg.setStroke(Math.max(1, dp(1)),
                 autoSel ? VIOLET_DEEP : BORDER);
@@ -1293,7 +1530,7 @@ public class MainActivity extends Activity {
 
     /** Rebuild the Firefox panel in place (issue 7), keeping scroll. */
     private void refreshFirefoxPanel() {
-        if (tab != 1 || advancedOpen || !"firefox".equals(engine())
+        if (advancedOpen || !"firefox".equals(engine())
                 || enginesPage == null || firefoxPanelView == null) return;
         int idx = enginesPage.indexOfChild(firefoxPanelView);
         if (idx < 0) return;
@@ -1357,43 +1594,14 @@ public class MainActivity extends Activity {
         }
         String country = Store.firefoxCountry(this);
         if (country == null) country = "";
-        String[][] countries = {{"", "خودکار"}, {"US", "آمریکا"}, {"DE", "آلمان"},
-                {"GB", "بریتانیا"}, {"NL", "هلند"}, {"FR", "فرانسه"},
-                {"JP", "ژاپن"}, {"CA", "کانادا"}, {"AU", "استرالیا"}};
-        String countryName = country;
-        for (String[] c : countries) {
-            if (c[0].equals(country)) countryName = I18n.t(c[1]);
-        }
-        TextView cLabel = tv(I18n.t("کشور خروجی فایرفاکس: ") + countryName,
-                13, TXT, true);
-        cLabel.setPadding(0, dp(12), 0, dp(6));
-        box.addView(cLabel);
-        // Country chips, 3 per row (v3.2 tidy).
-        for (int i = 0; i < countries.length; i += 3) {
-            LinearLayout chipRow = row();
-            for (int j = i; j < Math.min(i + 3, countries.length); j++) {
-                String[] c = countries[j];
-                boolean sel = c[0].equals(country);
-                TextView chip = tv(c[1], 13, sel ? Color.WHITE : MUTED, sel);
-                chip.setGravity(Gravity.CENTER);
-                GradientDrawable bg = new GradientDrawable();
-                bg.setColor(sel ? VIOLET_DEEP : CARD2);
-                bg.setCornerRadius(dp(999));
-                bg.setStroke(Math.max(1, dp(1)), sel ? VIOLET_DEEP : BORDER);
-                chip.setBackground(bg);
-                chip.setPadding(dp(8), dp(9), dp(8), dp(9));
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                clp.setMargins(dp(4), dp(4), dp(4), dp(4));
-                chip.setLayoutParams(clp);
-                chip.setOnClickListener(v -> {
-                    Store.setFirefoxCountry(this, c[0]);
-                    refreshFirefoxPanel();
-                });
-                chipRow.addView(chip);
-            }
-            box.addView(chipRow);
-        }
+        String display = country.isEmpty() ? I18n.t("انتخاب خودکار")
+                : new Locale("", country).getDisplayCountry(
+                        I18n.EN ? Locale.ENGLISH : new Locale("fa"));
+        LinearLayout countries = outlineButton(
+                (I18n.EN ? "Country and ping" : "کشور و پینگ") + "  ·  " + display, -1);
+        countries.setOnClickListener(v -> startActivity(
+                new Intent(this, FirefoxCountriesActivity.class)));
+        box.addView(countries);
         return box;
     }
 
@@ -1442,6 +1650,38 @@ public class MainActivity extends Activity {
         });
         page.addView(pageHeader("تنظیمات پیشرفته", "موتور اتصال", back));
 
+        page.addView(sectionLabel("حالت کاربری"));
+        LinearLayout modeGroup = card();
+        modeGroup.setPadding(dp(10), dp(6), dp(10), dp(6));
+        String[][] modes = {{"simple", "ساده", "اتصال با یک لمس و رابط خلوت"},
+                {"pro", "حرفه‌ای", "تنظیمات تخصصی و اطلاعات کامل"}};
+        for (String[] m : modes) {
+            boolean selected = proMode() == "pro".equals(m[0]);
+            LinearLayout cell = row();
+            cell.setPadding(dp(12), dp(13), dp(12), dp(13));
+            if (selected) {
+                GradientDrawable sel = new GradientDrawable();
+                sel.setColor(Color.parseColor("#2A1E52"));
+                sel.setCornerRadius(dp(18));
+                cell.setBackground(sel);
+            }
+            cell.addView(new UiViews.RadioView(this, selected),
+                    new LinearLayout.LayoutParams(dp(28), dp(28)));
+            LinearLayout mt = new LinearLayout(this);
+            mt.setOrientation(LinearLayout.VERTICAL);
+            mt.setLayoutDirection(dir());
+            mt.setPadding(0, 0, dp(14), 0);
+            mt.addView(tv(m[1], 15, selected ? VIOLET : TXT, true));
+            mt.addView(tv(m[2], 12, MUTED, false));
+            cell.addView(mt, new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            cell.setOnClickListener(v -> {
+                prefs().edit().putBoolean("pro_mode", "pro".equals(m[0])).apply();
+                showTab(1);
+            });
+            modeGroup.addView(cell);
+        }
+        page.addView(modeGroup);
         page.addView(sectionLabel("اتصال"));
         LinearLayout scanLabel = row();
         scanLabel.setPadding(dp(20), dp(6), dp(20), dp(6));
@@ -1677,7 +1917,7 @@ public class MainActivity extends Activity {
     private View speedTab() {
         LinearLayout page = new LinearLayout(this);
         LinearLayout pill = row();
-        pill.setBackground(glassBg(Color.parseColor("#CC171126"), 999,
+        pill.setBackground(glassBg(Color.parseColor("#CC141625"), 999,
                 Color.argb(120, Color.red(TEAL), Color.green(TEAL), Color.blue(TEAL))));
         pill.setPadding(dp(13), dp(7), dp(13), dp(7));
         speedPillTv = tv(speedRunning ? "در حال تست"
@@ -1930,7 +2170,7 @@ public class MainActivity extends Activity {
         quick.setLayoutDirection(dir());
         GradientDrawable quickBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.parseColor("#3D2A75"), Color.parseColor("#1E1738")});
+                new int[]{Color.parseColor("#3D2A75"), Color.parseColor("#1B1E33")});
         quickBg.setCornerRadius(dp(26));
         quickBg.setStroke(Math.max(1, dp(1)), BORDER);
         quick.setBackground(quickBg);
@@ -2690,7 +2930,7 @@ public class MainActivity extends Activity {
         diag.setLayoutDirection(dir());
         GradientDrawable diagBg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.parseColor("#3D2A75"), Color.parseColor("#1E1738")});
+                new int[]{Color.parseColor("#3D2A75"), Color.parseColor("#1B1E33")});
         diagBg.setCornerRadius(dp(26));
         diagBg.setStroke(Math.max(1, dp(1)), BORDER);
         diag.setBackground(diagBg);

@@ -485,5 +485,30 @@ public final class I18n {
         EN_TABLE.put("هسته‌ی Aether v2.5.0 از CluvexStudio (AGPL-3.0):\n", "Aether core v2.5.0 by CluvexStudio (AGPL-3.0):\n");
         EN_TABLE.put("هسته‌ی Xray از AndroidLibXrayLite (MPL-2.0):\n", "Xray core from AndroidLibXrayLite (MPL-2.0):\n");
         EN_TABLE.put("همراه باینری رسمی Aether:\n", "bundled with the official Aether binary:\n");
+        // v4.0 UI redesign strings.
+        EN_TABLE.put("خانه", "Home");
+        EN_TABLE.put("پروفایل‌ها", "Profiles");
+        EN_TABLE.put("ابزارها", "Tools");
+        EN_TABLE.put("تنظیمات", "Settings");
+        EN_TABLE.put("تست سرعت، عیب‌یابی و راهنما", "Speed test, diagnostics and guide");
+        EN_TABLE.put("کیفیت اتصال در مسیر فعلی", "Connection quality on the current route");
+        EN_TABLE.put("لاگ و عیب‌یابی", "Log & diagnostics");
+        EN_TABLE.put("گزارش تشخیص و لاگ اتصال", "Diagnostic report and connection log");
+        EN_TABLE.put("راهنما", "Guide");
+        EN_TABLE.put("آموزش و پرسش‌های پرتکرار", "Tutorials and FAQ");
+        EN_TABLE.put("تغییر موتور", "Change engine");
+        EN_TABLE.put("انتخاب هوشمند ⭐", "Smart choice ⭐");
+        EN_TABLE.put("بهترین مسیر را خودش پیدا می‌کند؛ پیشنهادی", "Finds the best route itself; recommended");
+        EN_TABLE.put("انتخاب دستی", "Manual choice");
+        EN_TABLE.put("تأیید انتخاب", "Confirm");
+        EN_TABLE.put("اطلاعات فنی", "Technical info");
+        EN_TABLE.put("موتور: ", "Engine: ");
+        EN_TABLE.put("حالت اسکن: ", "Scan mode: ");
+        EN_TABLE.put("نسخه: ", "Version: ");
+        EN_TABLE.put("حالت کاربری", "User mode");
+        EN_TABLE.put("ساده", "Simple");
+        EN_TABLE.put("اتصال با یک لمس و رابط خلوت", "One-tap connect, clean interface");
+        EN_TABLE.put("حرفه‌ای", "Pro");
+        EN_TABLE.put("تنظیمات تخصصی و اطلاعات کامل", "Advanced settings and full info");
     }
 }
