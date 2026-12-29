@@ -59,6 +59,8 @@ public class IconView extends View {
     public static final int LIST = 43;    // log list with chevrons
     public static final int BRACES = 44;  // API { }
     public static final int HEART_SCAN = 45;
+    public static final int BOLT_OUTLINE = 46; // preview bolt, stroked
+    public static final int SLIDERS2 = 47;     // preview two-line sliders
 
     private int icon;
     private int color;
@@ -331,6 +333,29 @@ public class IconView extends View {
                     c.drawCircle(ox + kx * u, oy + y * u, 2.5f * u, paint);
                 }
                 break;
+            case BOLT_OUTLINE: { // M13 2 4 14h7l-1 8 10-12h-7z, stroked
+                Path b = new Path();
+                b.moveTo(ox + 13 * u, oy + 2 * u);
+                b.lineTo(ox + 4 * u, oy + 14 * u);
+                b.lineTo(ox + 11 * u, oy + 14 * u);
+                b.lineTo(ox + 10 * u, oy + 22 * u);
+                b.lineTo(ox + 20 * u, oy + 10 * u);
+                b.lineTo(ox + 13 * u, oy + 10 * u);
+                b.close();
+                paint.setStrokeWidth(1.7f * u);
+                c.drawPath(b, paint);
+                break;
+            }
+            case SLIDERS2: { // preview: two tracks, knobs at 12 and 16
+                paint.setStrokeWidth(1.7f * u);
+                c.drawLine(ox + 4 * u, oy + 7 * u, ox + 10 * u, oy + 7 * u, paint);
+                c.drawLine(ox + 14 * u, oy + 7 * u, ox + 20 * u, oy + 7 * u, paint);
+                c.drawLine(ox + 4 * u, oy + 17 * u, ox + 14 * u, oy + 17 * u, paint);
+                c.drawLine(ox + 18 * u, oy + 17 * u, ox + 20 * u, oy + 17 * u, paint);
+                c.drawCircle(ox + 12 * u, oy + 7 * u, 2 * u, paint);
+                c.drawCircle(ox + 16 * u, oy + 17 * u, 2 * u, paint);
+                break;
+            }
             case WIFI:
                 c.drawArc(r(ox, oy, u, 3.5f, 5f, 20.5f, 22f), 215f, 110f, false, paint);
                 c.drawArc(r(ox, oy, u, 6.5f, 8f, 17.5f, 19f), 215f, 110f, false, paint);

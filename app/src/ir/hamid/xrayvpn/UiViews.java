@@ -333,6 +333,252 @@ public class UiViews {
         }
     }
 
+
+    // ---------- v4.1 home: exact preview.html rendering ----------
+
+    /** Preview page background: radial-gradient(ellipse at 50% 24%,
+     *  #302054 0%, #15132a 37%, #0b0c16 72%). The centre tint adapts
+     *  subtly to connection state (blue connecting, teal-dark on). */
+    public static class PreviewBgView extends View {
+        private int state = STATE_OFF;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public PreviewBgView(Context ctx) { super(ctx); }
+        public void setState(int s) {
+            if (s != state) { state = s; invalidate(); }
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            int w = getWidth(), h = getHeight();
+            if (w == 0 || h == 0) return;
+            int centre = state == STATE_ON ? Color.parseColor("#0F3D33")
+                    : state == STATE_CONNECTING
+                            ? Color.parseColor("#1D2F57")
+                            : Color.parseColor("#302054");
+            float cx = w / 2f, cy = h * 0.24f;
+            float r = (float) Math.hypot(w / 2f, Math.max(cy, h - cy));
+            paint.setShader(new RadialGradient(cx, cy, r,
+                    new int[]{centre, Color.parseColor("#15132A"),
+                            Color.parseColor("#0B0C16"),
+                            Color.parseColor("#0B0C16")},
+                    new float[]{0f, 0.37f, 0.72f, 1f},
+                    Shader.TileMode.CLAMP));
+            c.drawRect(0, 0, w, h, paint);
+            paint.setShader(null);
+        }
+    }
+
+    /** Preview mountains: the three layered paths of preview.html
+     *  (viewBox 390x170, preserveAspectRatio="none", opacity .65). */
+    public static class MountainsView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public MountainsView(Context ctx) { super(ctx); }
+
+        private Path poly(float sx, float sy, float[][] pts) {
+            Path p = new Path();
+            p.moveTo(pts[0][0] * sx, pts[0][1] * sy);
+            for (int i = 1; i < pts.length; i++)
+                p.lineTo(pts[i][0] * sx, pts[i][1] * sy);
+            return p;
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float sx = getWidth() / 390f, sy = getHeight() / 170f;
+            if (sx == 0 || sy == 0) return;
+            c.saveLayerAlpha(0, 0, getWidth(), getHeight(), 166);
+            // back layer, vertical gradient #7953b0 -> #10101c
+            Path back = poly(sx, sy, new float[][]{{0,27},{26,39},{48,65},
+                    {68,56},{113,91},{146,99},{184,121},{220,98},{246,105},
+                    {283,72},{312,77},{351,31},{367,40},{390,17},{390,170},
+                    {0,170}});
+            back.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new LinearGradient(0, 0, 0, getHeight(),
+                    Color.parseColor("#7953B0"), Color.parseColor("#10101C"),
+                    Shader.TileMode.CLAMP));
+            c.drawPath(back, paint);
+            paint.setShader(null);
+            // middle layer #171429
+            Path mid = poly(sx, sy, new float[][]{{0,64},{45,80},{67,76},
+                    {108,106},{139,110},{184,141},{250,112},{282,102},
+                    {303,88},{336,87},{390,43},{390,170},{0,170}});
+            mid.close();
+            paint.setColor(Color.parseColor("#171429"));
+            c.drawPath(mid, paint);
+            // ridge highlight stroke #b899ed
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(1f, sx));
+            paint.setColor(Color.parseColor("#B899ED"));
+            c.drawPath(poly(sx, sy, new float[][]{{0,27},{26,39},{48,65},
+                    {68,56},{113,91}}), paint);
+            c.drawPath(poly(sx, sy, new float[][]{{283,72},{312,77},
+                    {351,31},{367,40},{390,17}}), paint);
+            // front layer #10101d
+            Path front = poly(sx, sy, new float[][]{{0,94},{52,114},
+                    {86,110},{146,141},{202,153},{261,132},{301,121},
+                    {341,99},{390,85},{390,170},{0,170}});
+            front.close();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(Color.parseColor("#10101D"));
+            c.drawPath(front, paint);
+            c.restore();
+        }
+    }
+
+    /** Preview brand mark: hex outline + power glyph, stroke
+     *  #ba9aff (viewBox 28x32), drawn at 26x29dp by the caller. */
+    public static class BrandLogoView extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public BrandLogoView(Context ctx) { super(ctx); }
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float sx = getWidth() / 28f, sy = getHeight() / 32f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(1.8f * sx);
+            paint.setColor(Color.parseColor("#BA9AFF"));
+            Path hex = new Path();
+            hex.moveTo(14 * sx, 2 * sy);
+            hex.lineTo(26 * sx, 9 * sy);
+            hex.lineTo(26 * sx, 23 * sy);
+            hex.lineTo(14 * sx, 30 * sy);
+            hex.lineTo(2 * sx, 23 * sy);
+            hex.lineTo(2 * sx, 9 * sy);
+            hex.close();
+            c.drawPath(hex, paint);
+            c.drawLine(14 * sx, 8 * sy, 14 * sx, 16 * sy, paint);
+            // M10 12 a6 6 0 1 0 8 0 : centre (14, 16.47), r 6
+            RectF arc = new RectF(8 * sx, 10.47f * sy, 20 * sx, 22.47f * sy);
+            Path p = new Path();
+            p.moveTo(10 * sx, 12 * sy);
+            p.arcTo(arc, 228.2f, -276.4f);
+            c.drawPath(p, paint);
+        }
+    }
+
+    /** Preview glass hex power button (viewBox 160x174, shown at
+     *  148x158dp): radial glass fill, gradient hex edge, inner
+     *  hairline, white power glyph, soft violet drop glow. Edge and
+     *  glyph tint adapt to state; connecting adds a progress arc. */
+    public static class PreviewPowerView extends View {
+        private int state = STATE_OFF;
+        private float progress = -1f;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        public PreviewPowerView(Context ctx) { super(ctx); }
+        public void setState(int s, float prog) {
+            state = s;
+            progress = prog;
+            invalidate();
+        }
+        @Override
+        protected void onDraw(Canvas c) {
+            super.onDraw(c);
+            float sx = getWidth() / 160f, sy = getHeight() / 174f;
+            if (sx == 0 || sy == 0) return;
+            float u = Math.min(sx, sy);
+            // exact preview hex path (rounded corners via quads)
+            Path hex = new Path();
+            hex.moveTo(73 * sx, 9 * sy);
+            hex.quadTo(80 * sx, 5 * sy, 87 * sx, 9 * sy);
+            hex.lineTo(144 * sx, 42 * sy);
+            hex.quadTo(151 * sx, 46 * sy, 151 * sx, 54 * sy);
+            hex.lineTo(151 * sx, 120 * sy);
+            hex.quadTo(151 * sx, 128 * sy, 144 * sx, 132 * sy);
+            hex.lineTo(87 * sx, 165 * sy);
+            hex.quadTo(80 * sx, 169 * sy, 73 * sx, 165 * sy);
+            hex.lineTo(16 * sx, 132 * sy);
+            hex.quadTo(9 * sx, 128 * sy, 9 * sx, 120 * sy);
+            hex.lineTo(9 * sx, 54 * sy);
+            hex.quadTo(9 * sx, 46 * sy, 16 * sx, 42 * sy);
+            hex.close();
+            int glow = state == STATE_ON ? Color.argb(0x55, 0x35, 0xE9, 0xBB)
+                    : state == STATE_CONNECTING
+                            ? Color.argb(0x55, 0x55, 0xB8, 0xFF)
+                            : Color.argb(0x55, 0x99, 0x66, 0xFF);
+            // glass fill: radial #372358 -> #17122e (state-tinted)
+            int glassIn = state == STATE_ON ? Color.parseColor("#0E3A30")
+                    : state == STATE_CONNECTING
+                            ? Color.parseColor("#17315E")
+                            : Color.parseColor("#372358");
+            int glassOut = state == STATE_ON ? Color.parseColor("#0A1F1B")
+                    : state == STATE_CONNECTING
+                            ? Color.parseColor("#0D1830")
+                            : Color.parseColor("#17122E");
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new RadialGradient(80 * sx, 87 * sy,
+                    84 * u, glassIn, glassOut, Shader.TileMode.CLAMP));
+            paint.setShadowLayer(25 * u, 0, 0, glow);
+            c.drawPath(hex, paint);
+            paint.clearShadowLayer();
+            paint.setShader(null);
+            // gradient edge, stroke 5: #f0dcff/.35 #9362ef/.7 #53378d/#caadff
+            int[] edge = state == STATE_ON
+                    ? new int[]{Color.parseColor("#D9FFF3"),
+                            Color.parseColor("#35E9BB"),
+                            Color.parseColor("#177A63"),
+                            Color.parseColor("#9FF5DE")}
+                    : state == STATE_CONNECTING
+                    ? new int[]{Color.parseColor("#E3F2FF"),
+                            Color.parseColor("#55B8FF"),
+                            Color.parseColor("#2456A8"),
+                            Color.parseColor("#A9D8FF")}
+                    : new int[]{Color.parseColor("#F0DCFF"),
+                            Color.parseColor("#9362EF"),
+                            Color.parseColor("#53378D"),
+                            Color.parseColor("#CAADFF")};
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(5 * u);
+            paint.setShader(new LinearGradient(9 * sx, 5 * sy,
+                    128 * sx, 174 * sy, edge,
+                    new float[]{0f, 0.35f, 0.7f, 1f},
+                    Shader.TileMode.CLAMP));
+            c.drawPath(hex, paint);
+            paint.setShader(null);
+            // inner hairline M80 17L142 53V121L80 157 18 121V53Z
+            Path inner = new Path();
+            inner.moveTo(80 * sx, 17 * sy);
+            inner.lineTo(142 * sx, 53 * sy);
+            inner.lineTo(142 * sx, 121 * sy);
+            inner.lineTo(80 * sx, 157 * sy);
+            inner.lineTo(18 * sx, 121 * sy);
+            inner.lineTo(18 * sx, 53 * sy);
+            inner.close();
+            paint.setStrokeWidth(1.5f * u);
+            paint.setColor(Color.argb(59, 0xBD, 0x9B, 0xFF));
+            c.drawPath(inner, paint);
+            // power glyph, stroke 6 round: M80 52V85, M62 65a30 30 0 1 0 36 0
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeWidth(6 * u);
+            paint.setColor(Color.parseColor("#E8DCFF"));
+            c.drawLine(80 * sx, 52 * sy, 80 * sx, 85 * sy, paint);
+            RectF arc = new RectF(50 * sx, 59 * sy, 110 * sx, 119 * sy);
+            Path glyph = new Path();
+            glyph.moveTo(62 * sx, 65 * sy);
+            glyph.arcTo(arc, 233.13f, -286.26f);
+            c.drawPath(glyph, paint);
+            // connecting: progress arc just inside the hex edge
+            if (state == STATE_CONNECTING) {
+                RectF ring = new RectF(24 * sx, 31 * sy, 136 * sx, 143 * sy);
+                paint.setStrokeWidth(3.5f * u);
+                paint.setColor(Color.argb(70, 0x55, 0xB8, 0xFF));
+                c.drawArc(ring, 0f, 360f, false, paint);
+                float frac = progress >= 0
+                        ? Math.max(0.08f, Math.min(1f, progress)) : 0.25f;
+                paint.setColor(Color.parseColor("#55B8FF"));
+                c.drawArc(ring, -90f, 360f * frac, false, paint);
+                float a = (System.currentTimeMillis() % 1400) / 1400f * 360f;
+                paint.setColor(Color.WHITE);
+                c.drawArc(ring, a, 42f, false, paint);
+                postInvalidateDelayed(50);
+            }
+        }
+    }
+
     /** Exit-country flag in a circle; globe fallback for unknown. */
     public static class FlagView extends View {
         private String code = "";
@@ -500,7 +746,8 @@ public class UiViews {
         }
     }
 
-    /** Radio circle: filled violet check when selected. */
+    /** Radio circle (v4.1 preview): flat lilac fill with a dark
+     *  check when selected, thin gray ring otherwise. */
     public static class RadioView extends View {
         private boolean selected;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -517,24 +764,27 @@ public class UiViews {
             float r = Math.min(cx, cy) - 1f;
             if (selected) {
                 paint.setStyle(Paint.Style.FILL);
-                paint.setShader(new LinearGradient(cx - r, cy - r, cx + r, cy + r,
-                        0xFFC4A8FF, 0xFF8B5CF6, Shader.TileMode.CLAMP));
-                c.drawCircle(cx, cy, r, paint);
                 paint.setShader(null);
+                paint.setColor(Color.parseColor("#A27AFF"));
+                c.drawCircle(cx, cy, r, paint);
                 paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(Math.max(1.5f, r * 0.16f));
+                paint.setColor(Color.parseColor("#AC88FF"));
+                c.drawCircle(cx, cy, r - paint.getStrokeWidth() / 2f, paint);
                 paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeJoin(Paint.Join.ROUND);
-                paint.setStrokeWidth(r * 0.22f);
-                paint.setColor(Color.WHITE);
+                paint.setStrokeWidth(Math.max(1.6f, r * 0.20f));
+                paint.setColor(Color.parseColor("#1B1234"));
                 Path tick = new Path();
                 tick.moveTo(cx - r * 0.42f, cy + r * 0.02f);
-                tick.lineTo(cx - r * 0.12f, cy + r * 0.36f);
-                tick.lineTo(cx + r * 0.46f, cy - r * 0.34f);
+                tick.lineTo(cx - r * 0.12f, cy + r * 0.34f);
+                tick.lineTo(cx + r * 0.46f, cy - r * 0.32f);
                 c.drawPath(tick, paint);
             } else {
                 paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(Math.max(1.4f, r * 0.09f));
-                paint.setColor(Color.parseColor("#5A4E82"));
+                paint.setShader(null);
+                paint.setStrokeWidth(Math.max(1.4f, r * 0.14f));
+                paint.setColor(Color.parseColor("#55566A"));
                 c.drawCircle(cx, cy, r - paint.getStrokeWidth() / 2f, paint);
             }
         }

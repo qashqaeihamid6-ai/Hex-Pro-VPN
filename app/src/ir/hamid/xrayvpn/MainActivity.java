@@ -91,8 +91,18 @@ public class MainActivity extends Activity {
     private List<Profile> profiles = new ArrayList<>();
 
     // home widgets refreshed by the ticker
-    private UiViews.HeroView heroView;
-    private UiViews.HexPowerView powerView;
+    private UiViews.PreviewBgView homeBg;
+    private UiViews.PreviewPowerView powerView;
+    private ScrollView homeScroll;
+    // v4.1 home engine editor draft (preview.html flow): the editor
+    // is open until the choice is confirmed once, then the summary
+    // card shows; tapping it reopens the editor with the saved value.
+    private Boolean editorOpen;
+    private boolean draftManual;
+    private String draftEngine;
+    private String expandedGroup;
+    private boolean animateChoices;
+    private boolean animateSub;
     private UiViews.FlagView flagView;
     private UiViews.SignalView signalView;
     private TextView brandVpnTv, statusPillTv, statusTv, subtitleTv,
@@ -512,12 +522,13 @@ public class MainActivity extends Activity {
     // ---------- navigation ----------
 
     private LinearLayout buildNav() {
-        // v4.0: four tabs only. Engines live in a bottom sheet from
-        // the home server card; speed/log/guide under Tools.
-        String[] labels = {"خانه", "پروفایل‌ها", "ابزارها", "تنظیمات"};
-        int[] icons = {IconView.SHIELD, IconView.PROFILE, IconView.GAUGE,
-                IconView.SLIDERS};
-        final int[] targets = {0, 4, 6, 1};
+        // v4.1: five tabs; Firefox config has its own clearly
+        // visible tab (sign-in, country, quota, error, connect).
+        String[] labels = {"خانه", "پروفایل‌ها", "فایرفاکس", "ابزارها",
+                "تنظیمات"};
+        int[] icons = {IconView.SHIELD, IconView.PROFILE, IconView.GLOBE,
+                IconView.GAUGE, IconView.SLIDERS};
+        final int[] targets = {0, 4, 7, 6, 1};
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setLayoutDirection(dir());
@@ -616,6 +627,7 @@ public class MainActivity extends Activity {
             case 4: content.addView(profilesTab()); break;
             case 5: content.addView(logTab()); break;
             case 6: content.addView(toolsTab()); break;
+            case 7: content.addView(firefoxTab()); break;
             default: content.addView(homeTab()); break;
         }
         // v4.0 page transition: fade + gentle slide (250ms).
@@ -629,60 +641,186 @@ public class MainActivity extends Activity {
         refreshHome();
     }
 
-    // ---------- home ----------
+    // ---------- home (v4.1: exact preview.html) ----------
+
+    /** Display name exactly as in preview.html for an engine key. */
+    private String engineDisplay(String key) {
+        if (key == null) return "";
+        switch (key) {
+            case "auto": return I18n.t("انتخاب هوشمند");
+            case "psiphon": return "Psiphon";
+            case "psiphon-warp": return "Psiphon over WARP";
+            case "warp-psiphon": return "WARP over Psiphon";
+            case "masque": return "MASQUE";
+            case "warp": return "WireGuard";
+            case "firefox": return "Firefox";
+            case "aether": return "Aether";
+            case "xray": return "Xray";
+            default: return key;
+        }
+    }
+
+    private String groupOf(String key) {
+        if ("psiphon".equals(key) || "psiphon-warp".equals(key)
+                || "warp-psiphon".equals(key)) return "psiphon";
+        if ("masque".equals(key) || "warp".equals(key)) return "warp";
+        return null;
+    }
+
+    private boolean homeEditorOpen() {
+        if (editorOpen == null) {
+            editorOpen = !prefs().getBoolean("home_engine_saved", false);
+            resetDraftFromSaved();
+        }
+        return editorOpen;
+    }
+
+    private void resetDraftFromSaved() {
+        draftManual = !"auto".equals(engine());
+        draftEngine = draftManual ? engine() : "";
+        expandedGroup = draftManual ? groupOf(draftEngine) : null;
+    }
+
+    /** Save the editor draft as the real engine preference. */
+    private boolean saveEngineDraft() {
+        if (draftManual && (draftEngine == null || draftEngine.isEmpty()))
+            return false;
+        prefs().edit()
+                .putString("engine", draftManual ? draftEngine : "auto")
+                .putBoolean("home_engine_saved", true).apply();
+        editorOpen = false;
+        return true;
+    }
+
+    private String heroIdleSubtitle() {
+        return "auto".equals(engine())
+                ? I18n.t("انتخاب هوشمند مسیر اتصال")
+                : I18n.t("موتور انتخاب‌شده · ") + engineDisplay(engine());
+    }
+
+    /** Rebuild home in place (editor interactions), keeping scroll. */
+    private void rebuildHome() {
+        final int y = homeScroll != null ? homeScroll.getScrollY() : 0;
+        content.removeAllViews();
+        content.addView(homeTab());
+        if (homeScroll != null) {
+            homeScroll.post(() -> homeScroll.scrollTo(0, y));
+        }
+        lastHomeState = -1;
+        refreshHome();
+    }
+
+    private GradientDrawable roundedBg(int color, float radius, int border) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radius));
+        if (border != 0) g.setStroke(Math.max(1, dp(1)), border);
+        return g;
+    }
+
+    private GradientDrawable gradientBg(
+            GradientDrawable.Orientation orient, int[] colors,
+            float radius, int border) {
+        GradientDrawable g = new GradientDrawable(orient, colors);
+        g.setCornerRadius(dp(radius));
+        if (border != 0) g.setStroke(Math.max(1, dp(1)), border);
+        return g;
+    }
+
+    private void clipRounded(View v, float radius) {
+        final float r = dp(radius);
+        v.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline o) {
+                o.setRoundRect(0, 0, view.getWidth(), view.getHeight(), r);
+            }
+        });
+        v.setClipToOutline(true);
+    }
+
+    private TextView previewTv(String text, float size, int color,
+                               boolean bold) {
+        TextView t = tv(text, size, color, bold);
+        t.setIncludeFontPadding(false);
+        return t;
+    }
+
+    private LinearLayout.LayoutParams lp(int w, int h) {
+        return new LinearLayout.LayoutParams(w, h);
+    }
 
     private View homeTab() {
-        LinearLayout page = new LinearLayout(this);
+        final boolean editing = homeEditorOpen();
+        FrameLayout root = new FrameLayout(this);
+        root.setLayoutDirection(dir());
+        homeBg = new UiViews.PreviewBgView(this);
+        root.addView(homeBg, match());
 
-        // Hero: mountain backdrop, app bar, hex power button, status.
+        homeScroll = new ScrollView(this);
+        homeScroll.setFillViewport(true);
+        final LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setLayoutDirection(dir());
+        homeScroll.addOnLayoutChangeListener(
+                (v, l, t, r, b, ol, ot, orr, ob) ->
+                        column.setMinimumHeight(b - t));
+        // MATCH_PARENT + fillViewport: column is at least viewport
+        // tall (spacer pushes the sheet to the bottom) and grows /
+        // scrolls when the expanded editor is taller.
+        homeScroll.addView(column, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(homeScroll, match());
+
+        // .top: brand only (preview demo pill dropped in the real app)
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(24), dp(25), dp(24), dp(25));
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
+        brand.addView(new UiViews.BrandLogoView(this), lp(dp(26), dp(29)));
+        LinearLayout brandText = new LinearLayout(this);
+        brandText.setOrientation(LinearLayout.HORIZONTAL);
+        brandText.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        LinearLayout.LayoutParams btLp = lp(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        btLp.setMarginStart(dp(8));
+        TextView brandMain = previewTv("Hex Pro ", 19,
+                Color.parseColor("#F5F4FF"), true);
+        brandMain.setTextDirection(View.TEXT_DIRECTION_LTR);
+        brandMain.setLetterSpacing(-0.02f);
+        brandText.addView(brandMain);
+        brandVpnTv = previewTv("VPN", 19, Color.parseColor("#B79AFF"), false);
+        brandVpnTv.setTextDirection(View.TEXT_DIRECTION_LTR);
+        brandText.addView(brandVpnTv);
+        brand.addView(brandText, btLp);
+        top.addView(brand);
+        column.addView(top);
+
+        // .hero: mountains behind, glass hex power, title, subtitle
         FrameLayout hero = new FrameLayout(this);
         hero.setLayoutDirection(dir());
-        heroView = new UiViews.HeroView(this);
-        hero.addView(heroView, match());
+        UiViews.MountainsView mountains = new UiViews.MountainsView(this);
+        FrameLayout.LayoutParams mLp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(170));
+        mLp.gravity = Gravity.BOTTOM;
+        mLp.bottomMargin = dp(15);
+        hero.addView(mountains, mLp);
         LinearLayout heroCol = new LinearLayout(this);
         heroCol.setOrientation(LinearLayout.VERTICAL);
         heroCol.setLayoutDirection(dir());
-
-        LinearLayout head = row();
-        head.setPadding(dp(20), dp(18), dp(20), dp(4));
-        IconView logo = new IconView(this, IconView.HEX, VIOLET);
-        head.addView(logo, new LinearLayout.LayoutParams(dp(38), dp(38)));
-        LinearLayout brand = row();
-        brand.setPadding(0, 0, dp(10), 0);
-        TextView brandMain = tv("Hex Pro ", 19, TXT, true);
-        brandMain.setTextDirection(View.TEXT_DIRECTION_LTR);
-        brand.addView(brandMain);
-        brandVpnTv = tv("VPN", 19, VIOLET, false);
-        brandVpnTv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        brand.addView(brandVpnTv);
-        head.addView(brand);
-        View spacer = new View(this);
-        head.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-        pillBox = row();
-        pillBox.setBackground(glassBg(Color.parseColor("#CC141625"), 999, BORDER));
-        pillBox.setPadding(dp(13), dp(7), dp(13), dp(7));
-        statusPillTv = tv("قطع است", 12, VIOLET, true);
-        pillBox.addView(statusPillTv);
-        pillIcon = new IconView(this, IconView.SHIELD, VIOLET);
-        LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(dp(15), dp(15));
-        pilp.setMargins(0, 0, dp(6), 0);
-        pillBox.addView(pillIcon, pilp);
-        head.addView(pillBox);
-        FrameLayout gear = circleBtn(IconView.SLIDERS, VIOLET);
-        LinearLayout.LayoutParams gearLp = new LinearLayout.LayoutParams(dp(42), dp(42));
-        gearLp.setMargins(0, 0, dp(10), 0);
-        gear.setLayoutParams(gearLp);
-        gear.setOnClickListener(v -> { advancedOpen = true; showTab(1); });
-        head.addView(gear);
-        heroCol.addView(head);
-        head.setAlpha(0f);
-        head.animate().alpha(1f).setDuration(350).start();
-
-        powerView = new UiViews.HexPowerView(this);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(176), dp(176));
-        plp.gravity = Gravity.CENTER_HORIZONTAL;
-        plp.setMargins(0, dp(16), 0, dp(2));
-        powerView.setLayoutParams(plp);
+        heroCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        heroCol.setPadding(dp(15), dp(13), dp(15), dp(32));
+        powerView = new UiViews.PreviewPowerView(this);
+        LinearLayout.LayoutParams pLp = lp(dp(148), dp(158));
+        pLp.gravity = Gravity.CENTER_HORIZONTAL;
+        powerView.setLayoutParams(pLp);
+        powerView.setContentDescription(I18n.t("آماده برای اتصال"));
         powerView.setOnClickListener(v -> {
             v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(110)
                     .withEndAction(() -> v.animate().scaleX(1f).scaleY(1f)
@@ -690,203 +828,464 @@ public class MainActivity extends Activity {
             onPower();
         });
         heroCol.addView(powerView);
-
-        statusTv = tv("آماده برای اتصال", 27, TXT, true);
+        statusTv = previewTv("آماده برای اتصال", 19,
+                Color.parseColor("#F5F4FF"), true);
         statusTv.setGravity(Gravity.CENTER);
-        statusTv.setPadding(dp(16), dp(8), dp(16), 0);
-        heroCol.addView(statusTv);
-        subtitleTv = tv("برای اتصال، دکمهٔ بالا را لمس کن", 13, MUTED, false);
+        statusTv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        LinearLayout.LayoutParams stLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        stLp.topMargin = dp(17);
+        heroCol.addView(statusTv, stLp);
+        subtitleTv = previewTv(heroIdleSubtitle(), 12,
+                Color.parseColor("#AAA5C4"), false);
         subtitleTv.setGravity(Gravity.CENTER);
-        subtitleTv.setPadding(dp(16), dp(4), dp(16), dp(14));
-        heroCol.addView(subtitleTv);
+        subtitleTv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        subtitleTv.setMaxLines(2);
+        subtitleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams suLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        suLp.topMargin = dp(8);
+        heroCol.addView(subtitleTv, suLp);
         hero.addView(heroCol, match());
-        page.addView(hero, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        column.addView(hero, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // Server card: exit country + ping, engine + IP.
-        LinearLayout server = card();
-        LinearLayout serverRow = row();
-        flagView = new UiViews.FlagView(this);
-        serverRow.addView(flagView, new LinearLayout.LayoutParams(dp(50), dp(50)));
-        LinearLayout serverTexts = new LinearLayout(this);
-        serverTexts.setOrientation(LinearLayout.VERTICAL);
-        serverTexts.setLayoutDirection(dir());
-        serverTexts.setPadding(0, 0, dp(14), 0);
-        serverTexts.addView(tv("سرور خروجی", 12, MUTED, false));
-        countryTv = tv("انتخاب خودکار", 18, TXT, true);
-        serverTexts.addView(countryTv);
-        serverRow.addView(serverTexts, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        signalView = new UiViews.SignalView(this);
-        LinearLayout.LayoutParams sigLp = new LinearLayout.LayoutParams(dp(22), dp(16));
-        sigLp.setMargins(dp(8), 0, 0, 0);
-        serverRow.addView(signalView, sigLp);
-        pingTv = tv("— ms", 15, VIOLET, true);
-        pingTv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        serverRow.addView(pingTv);
-        IconView chev = new IconView(this, chevFwd(), FAINT);
-        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(dp(18), dp(18));
-        chLp.setMargins(0, 0, dp(6), 0);
-        serverRow.addView(chev, chLp);
-        server.addView(serverRow);
-        server.addView(divider());
-        LinearLayout engineRow = row();
-        engineRow.addView(tv("موتور", 12, MUTED, false));
-        engineTv = tv("خودکار", 14, TXT, true);
-        engineTv.setPadding(0, 0, dp(8), 0);
-        engineRow.addView(engineTv);
-        View sp2 = new View(this);
-        engineRow.addView(sp2, new LinearLayout.LayoutParams(0, 1, 1f));
-        ipTv = tv("—", 13, MUTED, false);
-        ipTv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        engineRow.addView(ipTv);
-        TextView ipLabel = tv("IP", 12, FAINT, false);
-        ipLabel.setTextDirection(View.TEXT_DIRECTION_LTR);
-        ipLabel.setPadding(0, 0, dp(8), 0);
-        engineRow.addView(ipLabel);
-        server.addView(engineRow);
-        server.setOnClickListener(v -> showEngineSheet());
-        page.addView(server);
+        // sheet anchored to the bottom (preview margin-top:auto)
+        View spacer = new View(this);
+        column.addView(spacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Lowest-ping card (hidden while connecting, stage card shows).
-        bannerBox = row();
-        bannerBox.setBackground(glassBg(CARD, 26, BORDER));
-        bannerBox.setPadding(dp(18), dp(15), dp(18), dp(15));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.setMargins(dp(16), dp(6), dp(16), dp(6));
-        bannerBox.setLayoutParams(blp);
-        FrameLayout boltTile = iconTile(IconView.BOLT, VIOLET, CARD2);
-        bannerIcon = (IconView) boltTile.getChildAt(0);
-        bannerBox.addView(boltTile, new LinearLayout.LayoutParams(dp(46), dp(46)));
-        LinearLayout bannerTexts = new LinearLayout(this);
-        bannerTexts.setOrientation(LinearLayout.VERTICAL);
-        bannerTexts.setLayoutDirection(dir());
-        bannerTexts.setPadding(0, 0, dp(14), 0);
-        bannerTexts.addView(tv("کمترین پینگ", 16, TXT, true));
-        bannerSubTv = tv("اسکن دوباره و انتخاب سریع‌ترین مسیر", 12, MUTED, false);
-        bannerTexts.addView(bannerSubTv);
-        bannerBox.addView(bannerTexts, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bannerBox.addView(new IconView(this, chevFwd(), FAINT),
-                new LinearLayout.LayoutParams(dp(18), dp(18)));
-        bannerBox.setOnClickListener(v -> lowestPing());
-        page.addView(bannerBox);
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setLayoutDirection(dir());
+        sheet.setPadding(dp(20), dp(12), dp(20), dp(editing ? 24 : 30));
+        if (editing) {
+            GradientDrawable sheetBg = new GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    new int[]{Color.parseColor("#1B1B2D"),
+                            Color.parseColor("#10111E")});
+            sheetBg.setCornerRadii(new float[]{dp(29), dp(29), dp(29),
+                    dp(29), 0, 0, 0, 0});
+            sheetBg.setStroke(Math.max(1, dp(1)),
+                    Color.parseColor("#20FFFFFF"));
+            sheet.setBackground(sheetBg);
+            sheet.setElevation(dp(10));
+            View handle = new View(this);
+            handle.setBackground(roundedBg(
+                    Color.parseColor("#48485C"), 8, 0));
+            LinearLayout.LayoutParams hLp = lp(dp(40), dp(4));
+            hLp.gravity = Gravity.CENTER_HORIZONTAL;
+            hLp.bottomMargin = dp(21);
+            sheet.addView(handle, hLp);
+            sheet.addView(engineEditor());
+        } else {
+            sheet.addView(engineSummary());
+        }
+        sheet.addView(homeNotices());
+        View homebar = new View(this);
+        homebar.setBackground(roundedBg(Color.parseColor("#50FFFFFF"), 6, 0));
+        LinearLayout.LayoutParams hbLp = lp(dp(100), dp(4));
+        hbLp.gravity = Gravity.CENTER_HORIZONTAL;
+        hbLp.topMargin = dp(editing ? 21 : 30);
+        sheet.addView(homebar, hbLp);
+        column.addView(sheet, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return root;
+    }
 
-        // Connecting stage card with cancel + progress.
-        stageCard = card();
+    /** Connecting stage + error actions; hidden in the idle preview. */
+    private View homeNotices() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setLayoutDirection(dir());
+
+        stageCard = new LinearLayout(this);
+        stageCard.setOrientation(LinearLayout.VERTICAL);
+        stageCard.setLayoutDirection(dir());
+        stageCard.setPadding(dp(4), dp(14), dp(4), 0);
         LinearLayout stageRow = row();
-        stageRow.addView(iconTile(IconView.SCAN, BLUE, CARD2),
-                new LinearLayout.LayoutParams(dp(46), dp(46)));
-        stageTitleTv = tv("", 15, TXT, true);
-        stageTitleTv.setPadding(0, 0, dp(14), 0);
+        stageTitleTv = previewTv("", 12, Color.parseColor("#AAA5C4"), false);
         stageRow.addView(stageTitleTv, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        stageSecTv = tv("", 12, MUTED, false);
+        stageSecTv = previewTv("", 11, Color.parseColor("#9290AE"), false);
         stageRow.addView(stageSecTv);
-        FrameLayout cancelBtn = circleBtn(IconView.CLOSE, MUTED);
-        LinearLayout.LayoutParams cbLp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        cbLp.setMargins(0, 0, dp(10), 0);
-        cancelBtn.setLayoutParams(cbLp);
-        cancelBtn.setOnClickListener(v -> onPower());
-        stageRow.addView(cancelBtn);
+        TextView cancel = previewTv("لغو", 12,
+                Color.parseColor("#B89AFF"), true);
+        cancel.setPadding(dp(14), dp(4), dp(2), dp(4));
+        cancel.setOnClickListener(v -> onPower());
+        stageRow.addView(cancel);
         stageCard.addView(stageRow);
         stageBar = new StageBar(this);
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
-        sbLp.setMargins(0, dp(14), 0, dp(2));
+        LinearLayout.LayoutParams sbLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
+        sbLp.topMargin = dp(10);
         stageCard.addView(stageBar, sbLp);
         stageCard.setVisibility(View.GONE);
-        page.addView(stageCard);
+        box.addView(stageCard);
 
-        // Error card with retry + log shortcut.
-        errorCard = card();
-        errorCard.addView(tv("اتصال برقرار نشد", 15, TXT, true));
-        errorMetaTv = tv("", 12, MUTED, false);
-        errorMetaTv.setPadding(0, dp(5), 0, 0);
+        errorCard = new LinearLayout(this);
+        errorCard.setOrientation(LinearLayout.VERTICAL);
+        errorCard.setLayoutDirection(dir());
+        errorCard.setPadding(dp(4), dp(14), dp(4), 0);
+        errorMetaTv = previewTv("", 11, Color.parseColor("#FF9D9D"), false);
         errorMetaTv.setLineSpacing(dp(3), 1f);
         errorCard.addView(errorMetaTv);
-        errorLogTv = tv("", 11, FAINT, false);
-        errorLogTv.setTextDirection(View.TEXT_DIRECTION_LTR);
-        errorLogTv.setMaxLines(3);
-        errorLogTv.setPadding(0, dp(4), 0, 0);
-        errorCard.addView(errorLogTv);
-        LinearLayout retry = primaryButton("تلاش مجدد با اسکن کامل", -1);
-        ((LinearLayout.LayoutParams) retry.getLayoutParams()).setMargins(0, dp(12), 0, 0);
-        retry.setOnClickListener(v -> {
-            // Full scan for this retry only; do not overwrite the
-            // user's saved scan mode in prefs.
-            startConnect(engine(), true, false, "thorough");
-        });
+        LinearLayout retry = outlineButton("تلاش مجدد با اسکن کامل", -1);
+        ((LinearLayout.LayoutParams) retry.getLayoutParams())
+                .setMargins(0, dp(10), 0, 0);
+        retry.setOnClickListener(v ->
+                startConnect(engine(), true, false, "thorough"));
         errorCard.addView(retry);
-        LinearLayout logShort = outlineButton("مشاهده‌ی لاگ و تشخیص خودکار", -1);
-        ((LinearLayout.LayoutParams) logShort.getLayoutParams()).setMargins(0, dp(8), 0, 0);
+        LinearLayout logShort = outlineButton(
+                "مشاهده‌ی لاگ و تشخیص خودکار", -1);
+        ((LinearLayout.LayoutParams) logShort.getLayoutParams())
+                .setMargins(0, dp(8), 0, 0);
         logShort.setOnClickListener(v -> showTab(5));
         errorCard.addView(logShort);
         errorCard.setVisibility(View.GONE);
-        page.addView(errorCard);
+        box.addView(errorCard);
+        return box;
+    }
 
-        // Combined traffic card: download (teal) + upload (violet).
-        LinearLayout traffic = card();
-        trafficCard = traffic;
-        LinearLayout trafficRow = row();
-        trafficRow.setGravity(Gravity.TOP);
-        LinearLayout downCell = trafficCell(true);
-        View vDiv = new View(this);
-        vDiv.setBackgroundColor(Color.parseColor("#2A2050"));
-        LinearLayout.LayoutParams vdLp = new LinearLayout.LayoutParams(
-                Math.max(1, dp(1)), ViewGroup.LayoutParams.MATCH_PARENT);
-        vdLp.setMargins(dp(14), dp(2), dp(14), dp(2));
-        LinearLayout upCell = trafficCell(false);
-        trafficRow.addView(downCell, new LinearLayout.LayoutParams(
+    private View engineSummary() {
+        LinearLayout summary = row();
+        summary.setBackground(roundedBg(Color.parseColor("#191A2B"), 18,
+                Color.parseColor("#14FFFFFF")));
+        summary.setPadding(dp(20), dp(17), dp(20), dp(17));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutDirection(dir());
+        texts.addView(previewTv("موتور اتصال", 11,
+                Color.parseColor("#A5A2BD"), false));
+        TextView current = previewTv(engineDisplay(engine()), 15,
+                Color.parseColor("#F5F4FF"), true);
+        if (!"auto".equals(engine()))
+            current.setTextDirection(View.TEXT_DIRECTION_LTR);
+        LinearLayout.LayoutParams cLp = lp(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cLp.topMargin = dp(7);
+        texts.addView(current, cLp);
+        summary.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        trafficRow.addView(vDiv, vdLp);
-        trafficRow.addView(upCell, new LinearLayout.LayoutParams(
+        TextView change = previewTv(I18n.t("تغییر موتور")
+                + (I18n.EN ? " ›" : " ‹"), 13,
+                Color.parseColor("#B89AFF"), false);
+        summary.addView(change);
+        summary.setOnClickListener(v -> {
+            resetDraftFromSaved();
+            editorOpen = true;
+            rebuildHome();
+        });
+        return summary;
+    }
+
+    private View engineEditor() {
+        LinearLayout editor = new LinearLayout(this);
+        editor.setOrientation(LinearLayout.VERTICAL);
+        editor.setLayoutDirection(dir());
+
+        LinearLayout heading = row();
+        LinearLayout.LayoutParams headLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        headLp.bottomMargin = dp(19);
+        heading.setLayoutParams(headLp);
+        TextView h1 = previewTv("موتور اتصال", 19,
+                Color.parseColor("#F5F4FF"), true);
+        h1.setLetterSpacing(-0.02f);
+        heading.addView(h1, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        traffic.addView(trafficRow);
-        page.addView(traffic);
+        heading.addView(previewTv("انتخاب روش اتصال", 11,
+                Color.parseColor("#A89FC2"), false));
+        editor.addView(heading);
 
-        // Quiet speed-test row.
-        LinearLayout speedRow = row();
-        homeSpeedRow = speedRow;
-        speedRow.setGravity(Gravity.CENTER);
-        speedRow.setPadding(dp(16), dp(12), dp(16), dp(6));
-        IconView gaugeIcon = new IconView(this, IconView.GAUGE, MUTED);
-        speedRow.addView(gaugeIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
-        homeSpeedLabelTv = tv(homeSpeedLabelText(), 13, MUTED, false);
-        homeSpeedLabelTv.setPadding(0, 0, dp(8), 0);
-        speedRow.addView(homeSpeedLabelTv);
-        IconView speedChev = new IconView(this, chevFwd(), FAINT);
-        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(dp(16), dp(16));
-        scLp.setMargins(0, 0, dp(4), 0);
-        speedRow.addView(speedChev, scLp);
-        speedRow.setOnClickListener(v -> showTab(2));
-        page.addView(speedRow);
+        editor.addView(engineOption(false));
+        editor.addView(engineOption(true));
 
-        if (proMode()) {
-            LinearLayout tech = card();
-            LinearLayout techHead = row();
-            TextView techTitle = tv("اطلاعات فنی", 14, TXT, true);
-            techHead.addView(techTitle, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            techHead.addView(new IconView(this,
-                    techOpen ? IconView.CHEV_U : IconView.CHEV_D, FAINT),
-                    new LinearLayout.LayoutParams(dp(18), dp(18)));
-            tech.addView(techHead);
-            if (techOpen) {
-                TextView techBody = tv(I18n.t("موتور: ") + I18n.t(engineLabelOf(engine()))
-                        + "\n" + I18n.t("حالت اسکن: ") + scanMode()
-                        + "\n" + I18n.t("نسخه: ") + appVersionName(), 12, MUTED, false);
-                techBody.setPadding(0, dp(8), 0, 0);
-                techBody.setLineSpacing(dp(4), 1f);
-                tech.addView(techBody);
+        if (draftManual) {
+            LinearLayout choices = new LinearLayout(this);
+            choices.setOrientation(LinearLayout.VERTICAL);
+            choices.setLayoutDirection(dir());
+            LinearLayout.LayoutParams chLp = lp(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            chLp.topMargin = dp(15);
+            chLp.bottomMargin = dp(10);
+            choices.setLayoutParams(chLp);
+            TextView label = previewTv("موتورهای اتصال", 11,
+                    Color.parseColor("#9290AE"), false);
+            LinearLayout.LayoutParams lLp = lp(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            lLp.setMarginStart(dp(4));
+            lLp.setMarginEnd(dp(4));
+            lLp.bottomMargin = dp(10);
+            choices.addView(label, lLp);
+            choices.addView(engineGroup());
+            editor.addView(choices);
+            if (animateChoices) {
+                animateChoices = false;
+                choices.setAlpha(0f);
+                choices.setTranslationY(-dp(7));
+                choices.animate().alpha(1f).translationY(0f)
+                        .setDuration(240).start();
             }
-            tech.setOnClickListener(v -> { techOpen = !techOpen; showTab(0); });
-            page.addView(tech);
         }
-        page.addView(linksRow());
-        page.addView(copyright());
-        return scroll(page);
+
+        boolean applyEnabled = !draftManual
+                || (draftEngine != null && !draftEngine.isEmpty());
+        LinearLayout apply = row();
+        apply.setGravity(Gravity.CENTER);
+        apply.setBackground(gradientBg(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{Color.parseColor("#A17AFF"),
+                        Color.parseColor("#7746E3")}, 16, 0));
+        apply.setElevation(dp(6));
+        apply.setAlpha(applyEnabled ? 1f : 0.45f);
+        String applyText = draftManual && applyEnabled
+                ? I18n.t("تأیید ") + engineDisplay(draftEngine)
+                : I18n.t("تأیید انتخاب");
+        TextView applyLabel = previewTv(applyText, 14,
+                Color.parseColor("#F5F4FF"), true);
+        applyLabel.setGravity(Gravity.CENTER);
+        apply.addView(applyLabel);
+        LinearLayout.LayoutParams aLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(51));
+        aLp.topMargin = dp(10);
+        apply.setLayoutParams(aLp);
+        if (applyEnabled) {
+            apply.setOnClickListener(v -> {
+                String chosen = draftManual ? draftEngine : "auto";
+                if (saveEngineDraft()) {
+                    rebuildHome();
+                    if ("firefox".equals(chosen))
+                        toast("تنظیمات فایرفاکس در تب فایرفاکس است");
+                }
+            });
+        }
+        editor.addView(apply);
+        return editor;
+    }
+
+    /** Smart / manual option card, exactly as preview .option. */
+    private View engineOption(final boolean manual) {
+        boolean selected = draftManual == manual;
+        LinearLayout opt = row();
+        opt.setPadding(dp(13), dp(15), dp(13), dp(15));
+        if (selected) {
+            opt.setBackground(gradientBg(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{Color.parseColor("#1C7E4BDE"),
+                            Color.parseColor("#239157FF")}, 18,
+                    Color.parseColor("#809061FF")));
+        } else {
+            opt.setBackground(roundedBg(Color.parseColor("#03FFFFFF"), 18,
+                    Color.parseColor("#10FFFFFF")));
+        }
+        LinearLayout.LayoutParams oLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        oLp.bottomMargin = dp(10);
+        opt.setLayoutParams(oLp);
+
+        FrameLayout ico = new FrameLayout(this);
+        ico.setBackground(roundedBg(selected
+                ? Color.parseColor("#279362FF")
+                : Color.parseColor("#08FFFFFF"), 14, 0));
+        IconView icon = new IconView(this,
+                manual ? IconView.SLIDERS2 : IconView.BOLT_OUTLINE,
+                Color.parseColor(selected ? "#C3A6FF" : "#AAA6C1"));
+        FrameLayout.LayoutParams iLp = new FrameLayout.LayoutParams(
+                dp(22), dp(22));
+        iLp.gravity = Gravity.CENTER;
+        ico.addView(icon, iLp);
+        LinearLayout.LayoutParams icoLp = lp(dp(41), dp(41));
+        icoLp.setMarginEnd(dp(13));
+        opt.addView(ico, icoLp);
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setLayoutDirection(dir());
+        LinearLayout titleRow = row();
+        titleRow.addView(previewTv(manual ? "انتخاب دستی" : "انتخاب هوشمند",
+                14, Color.parseColor("#F5F4FF"), true));
+        if (!manual) {
+            TextView badge = previewTv("پیشنهادی", 9,
+                    Color.parseColor("#C1A6FF"), false);
+            badge.setBackground(roundedBg(
+                    Color.parseColor("#1CA170FF"), 6, 0));
+            badge.setPadding(dp(7), dp(4), dp(7), dp(4));
+            LinearLayout.LayoutParams bLp = lp(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            bLp.setMarginStart(dp(7));
+            titleRow.addView(badge, bLp);
+        }
+        info.addView(titleRow);
+        String desc = manual
+                ? (draftEngine == null || draftEngine.isEmpty()
+                        ? I18n.t("موتور دلخواهت را انتخاب کن")
+                        : engineDisplay(draftEngine))
+                : I18n.t("انتخاب خودکار بر اساس وضعیت شبکه");
+        TextView descTv = previewTv(desc, 11,
+                Color.parseColor("#A4A2BB"), false);
+        if (manual && draftEngine != null && !draftEngine.isEmpty())
+            descTv.setTextDirection(View.TEXT_DIRECTION_LTR);
+        descTv.setLineSpacing(dp(8), 1f);
+        LinearLayout.LayoutParams dLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        dLp.topMargin = dp(5);
+        info.addView(descTv, dLp);
+        opt.addView(info, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        UiViews.RadioView radio = new UiViews.RadioView(this, selected);
+        LinearLayout.LayoutParams rLp = lp(dp(19), dp(19));
+        rLp.setMarginStart(dp(13));
+        opt.addView(radio, rLp);
+
+        opt.setOnClickListener(v -> {
+            if (draftManual != manual) {
+                draftManual = manual;
+                animateChoices = manual;
+                rebuildHome();
+            }
+        });
+        return opt;
+    }
+
+    /** Manual engine group: Psiphon(3) / WARP(2) / Firefox / Aether / Xray. */
+    private View engineGroup() {
+        String[][] groups = {
+                {"Psiphon", "P", "psiphon", "psiphon-warp", "warp-psiphon"},
+                {"WARP", "W", "masque", "warp"},
+                {"Firefox", "F", "firefox"},
+                {"Aether", "A", "aether"},
+                {"Xray", "X", "xray"}};
+        LinearLayout group = new LinearLayout(this);
+        group.setOrientation(LinearLayout.VERTICAL);
+        group.setLayoutDirection(dir());
+        group.setBackground(roundedBg(Color.parseColor("#800D0E19"), 18,
+                Color.parseColor("#0DFFFFFF")));
+        clipRounded(group, 18);
+
+        // Flatten visible rows first so dividers land exactly.
+        java.util.List<View> rows = new ArrayList<>();
+        for (String[] g : groups) {
+            boolean hasItems = g.length > 3;
+            boolean active = false;
+            for (int i = 2; i < g.length; i++)
+                if (g[i].equals(draftEngine)) active = true;
+            boolean open = hasItems && g[0].toLowerCase(Locale.US)
+                    .equals(expandedGroup);
+            rows.add(engineGroupRow(g, hasItems, active, open));
+            if (open) {
+                LinearLayout sub = new LinearLayout(this);
+                sub.setOrientation(LinearLayout.VERTICAL);
+                sub.setLayoutDirection(dir());
+                sub.setBackgroundColor(Color.parseColor("#098B5CF6"));
+                sub.setPaddingRelative(dp(24), 0, 0, 0);
+                for (int i = 2; i < g.length; i++)
+                    sub.addView(engineSubRow(g[i]));
+                rows.add(sub);
+                if (animateSub) {
+                    animateSub = false;
+                    sub.setAlpha(0f);
+                    sub.setTranslationY(-dp(7));
+                    sub.animate().alpha(1f).translationY(0f)
+                            .setDuration(200).start();
+                }
+            }
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            group.addView(rows.get(i));
+            if (i < rows.size() - 1) {
+                View d = new View(this);
+                d.setBackgroundColor(Color.parseColor("#0BFFFFFF"));
+                group.addView(d, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+                        Math.max(1, dp(1))));
+            }
+        }
+        return group;
+    }
+
+    private View engineGroupRow(final String[] g, boolean hasItems,
+                                boolean active, boolean open) {
+        LinearLayout r = row();
+        r.setMinimumHeight(dp(53));
+        r.setPadding(dp(15), dp(13), dp(15), dp(13));
+        if (active)
+            r.setBackgroundColor(Color.parseColor("#109365FF"));
+        TextView symbol = previewTv(g[1], 14,
+                Color.parseColor("#BDA4FF"), true);
+        symbol.setGravity(Gravity.CENTER);
+        symbol.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        symbol.setTextDirection(View.TEXT_DIRECTION_LTR);
+        symbol.setBackground(roundedBg(Color.parseColor("#13A58AFF"), 10, 0));
+        LinearLayout.LayoutParams sLp = lp(dp(29), dp(29));
+        sLp.setMarginEnd(dp(12));
+        r.addView(symbol, sLp);
+        TextView name = previewTv(g[0], 14, Color.parseColor(
+                active ? "#BD9DFF" : "#F5F4FF"), false);
+        name.setTextDirection(View.TEXT_DIRECTION_LTR);
+        name.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        r.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (hasItems) {
+            TextView count = previewTv(g.length - 2 == 3
+                    ? "۳ روش" : "۲ روش", 10,
+                    Color.parseColor("#8889A3"), false);
+            LinearLayout.LayoutParams cLp = lp(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            cLp.setMarginEnd(dp(8));
+            r.addView(count, cLp);
+            TextView arrow = previewTv(I18n.EN ? "›" : "‹", 19,
+                    Color.parseColor("#9693AD"), false);
+            arrow.setTextDirection(View.TEXT_DIRECTION_LTR);
+            if (open) arrow.setRotation(I18n.EN ? 90f : -90f);
+            r.addView(arrow);
+        } else if (active) {
+            r.addView(previewTv("✓", 16, Color.parseColor("#B896FF"), false));
+        }
+        r.setOnClickListener(v -> {
+            if (hasItems) {
+                String key = g[0].toLowerCase(Locale.US);
+                expandedGroup = key.equals(expandedGroup) ? null : key;
+                animateSub = expandedGroup != null;
+            } else {
+                draftEngine = g[2];
+                expandedGroup = null;
+            }
+            rebuildHome();
+        });
+        return r;
+    }
+
+    private View engineSubRow(final String key) {
+        boolean chosen = key.equals(draftEngine);
+        LinearLayout r = row();
+        r.setMinimumHeight(dp(45));
+        r.setPadding(dp(15), dp(10), dp(15), dp(10));
+        if (chosen)
+            r.setBackgroundColor(Color.parseColor("#109365FF"));
+        TextView name = previewTv(engineDisplay(key), 12, Color.parseColor(
+                chosen ? "#BD9DFF" : "#F5F4FF"), false);
+        name.setTextDirection(View.TEXT_DIRECTION_LTR);
+        name.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        r.addView(name, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (chosen)
+            r.addView(previewTv("✓", 16, Color.parseColor("#B896FF"), false));
+        r.setOnClickListener(v -> {
+            draftEngine = key;
+            rebuildHome();
+        });
+        return r;
     }
 
     private LinearLayout trafficCell(boolean download) {
@@ -950,171 +1349,94 @@ public class MainActivity extends Activity {
         boolean running = VpnEngineService.running;
         boolean connecting = VpnEngineService.connecting;
         int state = homeState();
-        int accent = UiViews.accentFor(state);
         if (state != lastHomeState) {
-            if (state == UiViews.STATE_ON && lastHomeState >= 0 && powerView != null) {
+            if (state == UiViews.STATE_ON && lastHomeState >= 0
+                    && powerView != null) {
                 powerView.performHapticFeedback(
                         android.view.HapticFeedbackConstants.CONFIRM);
-                powerView.animate().scaleX(1.05f).scaleY(1.05f).setDuration(160)
+                powerView.animate().scaleX(1.05f).scaleY(1.05f)
+                        .setDuration(160)
                         .withEndAction(() -> powerView.animate().scaleX(1f)
                                 .scaleY(1f).setDuration(200).start()).start();
             }
             lastHomeState = state;
             applyNav();
         }
-        // v4.0 declutter: no empty chart/speed/IP/ping while off;
-        // Simple mode also hides banner + speed row.
-        boolean showStats = running || connecting;
-        if (trafficCard != null)
-            trafficCard.setVisibility(showStats ? View.VISIBLE : View.GONE);
-        if (homeSpeedRow != null)
-            homeSpeedRow.setVisibility(proMode() ? View.VISIBLE : View.GONE);
-        if (bannerBox != null && !proMode() && !connecting)
-            bannerBox.setVisibility(View.GONE);
-        if (pingTv != null) pingTv.setVisibility(showStats ? View.VISIBLE : View.GONE);
-        if (signalView != null) signalView.setVisibility(showStats ? View.VISIBLE : View.GONE);
-        if (ipTv != null) ipTv.setVisibility(showStats ? View.VISIBLE : View.GONE);
-        heroView.setState(state);
+        if (homeBg != null) homeBg.setState(state);
         float prog = VpnEngineService.scanStageTotal > 0
                 ? (float) VpnEngineService.scanStageIndex
                 / VpnEngineService.scanStageTotal : -1f;
-        powerView.setState(state, prog);
-        brandVpnTv.setTextColor(accent);
+        if (powerView != null) powerView.setState(state, prog);
+
         // v3.3 (issue 1): green/protected only after exit verification.
         boolean exitVerified = VpnEngineService.exitVerified;
         boolean exitChecking = VpnEngineService.exitChecking;
-        long lastVerifiedAt = VpnEngineService.lastVerifiedAt;
-        statusPillTv.setText(running
-                ? I18n.t(exitVerified ? "محافظت شده"
-                        : exitChecking ? "در حال بررسی خروجی…"
-                        : "خروجی تأیید نشده")
-                : connecting ? I18n.t("در حال اتصال") : I18n.t("قطع است"));
-        statusPillTv.setTextColor(accent);
-        pillIcon.setIcon(running ? IconView.SHIELD
-                : connecting ? IconView.SCAN : IconView.SHIELD, accent);
-        pillBox.setBackground(glassBg(Color.parseColor("#CC141625"), 999,
-                Color.argb(120, Color.red(accent), Color.green(accent),
-                        Color.blue(accent))));
-
         long elapsed = running && VpnEngineService.connectedSince > 0
-                ? (System.currentTimeMillis() - VpnEngineService.connectedSince) / 1000 : 0;
+                ? (System.currentTimeMillis()
+                        - VpnEngineService.connectedSince) / 1000 : 0;
+        int subColor = Color.parseColor("#AAA5C4");
         if (running && exitVerified) {
             statusTv.setText(I18n.t("اتصال امن برقرار است"));
-            subtitleTv.setText(faClock(elapsed)
-                    + (lastVerifiedAt > 0
-                            ? " · " + I18n.t("تأیید خروجی ")
-                                    + faNum(new java.text.SimpleDateFormat(
-                                            "HH:mm:ss", Locale.US).format(
-                                            new java.util.Date(lastVerifiedAt)))
-                            : ""));
-            subtitleTv.setTextColor(TEAL);
-            subtitleTv.setTextSize(17);
+            long ping = VpnEngineService.pingMs;
+            subtitleTv.setText(faClock(elapsed) + " · "
+                    + NetUtil.countryFa(VpnEngineService.exitLoc)
+                    + (ping >= 0 ? " · " + faNum(ping) + " ms" : "")
+                    + (VpnEngineService.exitIp.isEmpty() ? ""
+                            : " · " + VpnEngineService.exitIp));
+            subColor = TEAL;
         } else if (running) {
-            // Tunnel up, exit unverified/checking: blue, not green.
             statusTv.setText(I18n.t(exitChecking
                     ? "تونل برقرار است؛ بررسی خروجی…"
                     : "تونل برقرار است؛ خروجی تأیید نشده"));
             subtitleTv.setText(faClock(elapsed) + " · " + I18n.t(exitChecking
                     ? "در حال بررسی خروجی…" : "خروجی هنوز تأیید نشده است"));
-            subtitleTv.setTextColor(BLUE);
-            subtitleTv.setTextSize(13);
+            subColor = BLUE;
         } else if (connecting) {
             statusTv.setText(I18n.t("در حال اتصال…"));
             String stage = VpnEngineService.scanStageLabel;
             subtitleTv.setText(stage == null || stage.isEmpty()
                     ? I18n.t(VpnEngineService.statusText) : I18n.t(stage));
-            subtitleTv.setTextColor(MUTED);
-            subtitleTv.setTextSize(13);
         } else if (!VpnEngineService.lastError.isEmpty()) {
             statusTv.setText(I18n.t("اتصال برقرار نشد"));
-            subtitleTv.setText(I18n.t("جزئیات خطا و تلاش دوباره پایین صفحه است"));
-            subtitleTv.setTextColor(MUTED);
-            subtitleTv.setTextSize(13);
+            subtitleTv.setText(I18n.t(VpnEngineService.lastError));
         } else {
             statusTv.setText(I18n.t("آماده برای اتصال"));
-            subtitleTv.setText(I18n.t("برای اتصال، دکمهٔ بالا را لمس کن"));
-            subtitleTv.setTextColor(MUTED);
-            subtitleTv.setTextSize(13);
+            subtitleTv.setText(heroIdleSubtitle());
         }
+        subtitleTv.setTextColor(subColor);
+        subtitleTv.setTextSize(12);
+        statusTv.setTextSize(19);
 
-        if (running) {
-            flagView.setCode(VpnEngineService.exitLoc);
-            countryTv.setText(NetUtil.countryFa(VpnEngineService.exitLoc));
-            ipTv.setText(VpnEngineService.exitIp.isEmpty()
-                    ? "—" : VpnEngineService.exitIp);
-            long ping = VpnEngineService.pingMs;
-            pingTv.setText(ping < 0 ? "— ms" : faNum(ping) + " ms");
-            int level = ping < 0 ? 0 : ping < 150 ? 4 : ping < 350 ? 3
-                    : ping < 700 ? 2 : 1;
-            signalView.set(level, accent);
-            engineTv.setText(I18n.t(VpnEngineService.engineLabel));
-        } else {
-            flagView.setCode("");
-            countryTv.setText(connecting ? I18n.t("در حال جست‌وجو…")
-                    : "xray".equals(engine()) ? selectedLabel() : I18n.t("انتخاب خودکار"));
-            ipTv.setText("—");
-            pingTv.setText("— ms");
-            signalView.set(0, accent);
-            engineTv.setText(I18n.t(engineLabelOf(engine())));
+        if (stageCard != null) {
+            stageCard.setVisibility(connecting ? View.VISIBLE : View.GONE);
+            if (connecting) {
+                String stage = VpnEngineService.scanStageLabel;
+                stageTitleTv.setText((stage == null || stage.isEmpty()
+                        ? I18n.t(VpnEngineService.statusText)
+                        : I18n.t(stage))
+                        + (VpnEngineService.scanStageTotal > 0
+                        ? I18n.t(" · مرحلهٔ ")
+                                + faNum(VpnEngineService.scanStageIndex)
+                                + I18n.t(" از ")
+                                + faNum(VpnEngineService.scanStageTotal)
+                        : ""));
+                long sec = VpnEngineService.scanStartedAt > 0
+                        ? (System.currentTimeMillis()
+                                - VpnEngineService.scanStartedAt) / 1000 : 0;
+                stageSecTv.setText(faNum(sec) + I18n.t(" ثانیه"));
+                stageBar.setFrac(prog >= 0 ? prog : 0.15f);
+            }
         }
-        pingTv.setTextColor(accent);
-        bannerIcon.setIcon(IconView.BOLT, accent);
-        bannerSubTv.setText(!running && !connecting
-                && !VpnEngineService.lastError.isEmpty()
-                ? I18n.t("برای تلاش دوباره با اسکن کامل بزن")
-                : I18n.t("اسکن دوباره و انتخاب سریع‌ترین مسیر"));
-
-        if (connecting) {
-            stageCard.setVisibility(View.VISIBLE);
-            bannerBox.setVisibility(View.GONE);
-            errorCard.setVisibility(View.GONE);
-            String stage = VpnEngineService.scanStageLabel;
-            stageTitleTv.setText((stage == null || stage.isEmpty()
-                    ? I18n.t(VpnEngineService.statusText) : I18n.t(stage))
-                    + (VpnEngineService.scanStageTotal > 0
-                    ? I18n.t(" · مرحلهٔ ") + faNum(VpnEngineService.scanStageIndex)
-                    + I18n.t(" از ") + faNum(VpnEngineService.scanStageTotal) : ""));
-            long sec = VpnEngineService.scanStartedAt > 0
-                    ? (System.currentTimeMillis()
-                    - VpnEngineService.scanStartedAt) / 1000 : 0;
-            stageSecTv.setText(faNum(sec) + I18n.t(" ثانیه"));
-            stageBar.setFrac(prog >= 0 ? prog : 0.15f);
-        } else if (!running && !VpnEngineService.lastError.isEmpty()) {
-            stageCard.setVisibility(View.GONE);
-            bannerBox.setVisibility(View.VISIBLE);
-            errorCard.setVisibility(View.VISIBLE);
-            errorMetaTv.setText(VpnEngineService.lastError);
-            errorLogTv.setText(VpnEngineService.lastLogLine);
-        } else {
-            stageCard.setVisibility(View.GONE);
-            bannerBox.setVisibility(View.VISIBLE);
-            errorCard.setVisibility(View.GONE);
+        if (errorCard != null) {
+            boolean showError = !running && !connecting
+                    && !VpnEngineService.lastError.isEmpty();
+            errorCard.setVisibility(showError ? View.VISIBLE : View.GONE);
+            if (showError) {
+                errorMetaTv.setText(VpnEngineService.lastError
+                        + (VpnEngineService.lastLogLine.isEmpty() ? ""
+                                : "\n" + VpnEngineService.lastLogLine));
+            }
         }
-
-        long rx = VpnEngineService.downloadBytes();
-        long tx = VpnEngineService.uploadBytes();
-        long now = System.currentTimeMillis();
-        if (lastTick > 0 && now > lastTick && running) {
-            double dt = (now - lastTick) / 1000.0;
-            double downRate = Math.max(0, rx - lastRx) / dt;
-            double upRate = Math.max(0, tx - lastTx) / dt;
-            setRate(downValTv, downUnitTv, downRate);
-            setRate(upValTv, upUnitTv, upRate);
-            pushHist(downHist, (float) downRate);
-            pushHist(upHist, (float) upRate);
-            downSpark.setData(downHist);
-            upSpark.setData(upHist);
-        } else if (!running) {
-            setRate(downValTv, downUnitTv, 0);
-            setRate(upValTv, upUnitTv, 0);
-            downSpark.setData(downHist);
-            upSpark.setData(upHist);
-        }
-        lastRx = rx;
-        lastTx = tx;
-        lastTick = now;
-        downTotalTv.setText(bytes(running ? rx : 0));
-        upTotalTv.setText(bytes(running ? tx : 0));
     }
 
     private void setRate(TextView val, TextView unit, double bytesPerSec) {
@@ -1256,133 +1578,6 @@ public class MainActivity extends Activity {
         page.addView(linksRow());
         page.addView(copyright());
         return scroll(page);
-    }
-
-    // ---------- v4.0 engine bottom sheet ----------
-    private void showEngineSheet() {
-        manualOpen = !"auto".equals(engine());
-        openFamily = null;
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setLayoutDirection(dir());
-        rebuildEngineSheet(content);
-        engineDialog = showSheet(content);
-    }
-
-    private void rebuildEngineSheet(LinearLayout content) {
-        content.removeAllViews();
-        TextView title = tv("تغییر موتور", 20, TXT, true);
-        title.setPadding(dp(4), dp(2), dp(4), dp(10));
-        content.addView(title);
-        // Smart choice (default, recommended)
-        boolean autoSel = "auto".equals(engine());
-        LinearLayout auto = row();
-        GradientDrawable abg = new GradientDrawable();
-        abg.setColor(Color.parseColor(autoSel ? "#2A1E52" : "#141625"));
-        abg.setCornerRadius(dp(20));
-        abg.setStroke(Math.max(1, dp(1)), autoSel ? VIOLET_DEEP : BORDER);
-        auto.setBackground(abg);
-        auto.setPadding(dp(16), dp(14), dp(16), dp(14));
-        auto.addView(iconTile(IconView.BOLT, VIOLET, CARD2),
-                new LinearLayout.LayoutParams(dp(46), dp(46)));
-        LinearLayout at = new LinearLayout(this);
-        at.setOrientation(LinearLayout.VERTICAL);
-        at.setLayoutDirection(dir());
-        at.setPadding(0, 0, dp(12), 0);
-        at.addView(tv("انتخاب هوشمند ⭐", 16, TXT, true));
-        at.addView(tv("بهترین مسیر را خودش پیدا می‌کند؛ پیشنهادی", 12, MUTED, false));
-        auto.addView(at, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        auto.addView(new UiViews.RadioView(this, autoSel),
-                new LinearLayout.LayoutParams(dp(28), dp(28)));
-        auto.setOnClickListener(v -> {
-            prefs().edit().putString("engine", "auto").apply();
-            if (engineDialog != null) engineDialog.dismiss();
-            showTab(0);
-        });
-        content.addView(auto);
-        // Manual toggle
-        LinearLayout manual = row();
-        manual.setPadding(dp(6), dp(16), dp(6), dp(8));
-        TextView mt = tv("انتخاب دستی", 15, TXT, true);
-        manual.addView(mt, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        manual.addView(new IconView(this,
-                manualOpen ? IconView.CHEV_U : IconView.CHEV_D, FAINT),
-                new LinearLayout.LayoutParams(dp(18), dp(18)));
-        manual.setOnClickListener(v -> {
-            manualOpen = !manualOpen;
-            rebuildEngineSheet(content);
-        });
-        content.addView(manual);
-        if (!manualOpen) return;
-        String[][] groups = {
-                {"خانواده‌ی سایفون", "psiphon", "psiphon-warp", "warp-psiphon"},
-                {"خانواده‌ی وارپ", "masque", "warp", "aether"},
-                {"موتورهای دیگر", "firefox", "xray"}};
-        for (String[] grp : groups) {
-            boolean open = grp[0].equals(openFamily);
-            LinearLayout head = row();
-            head.setPadding(dp(6), dp(10), dp(6), dp(6));
-            TextView ht = tv(grp[0], 13, open ? VIOLET : MUTED, true);
-            head.addView(ht, new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            head.addView(new IconView(this,
-                    open ? IconView.CHEV_U : IconView.CHEV_D, FAINT),
-                    new LinearLayout.LayoutParams(dp(16), dp(16)));
-            head.setOnClickListener(v -> {
-                openFamily = open ? null : grp[0];
-                rebuildEngineSheet(content);
-            });
-            content.addView(head);
-            if (!open) continue;
-            for (int gi = 1; gi < grp.length; gi++) {
-                int ei = -1;
-                for (int k = 1; k < ENGINES.length; k++)
-                    if (ENGINES[k][0].equals(grp[gi])) ei = k;
-                if (ei < 0) continue;
-                final String[] e = ENGINES[ei];
-                boolean selected = e[0].equals(engine());
-                LinearLayout cell = row();
-                cell.setPadding(dp(10), dp(10), dp(10), dp(10));
-                if (selected) {
-                    GradientDrawable sel = new GradientDrawable();
-                    sel.setColor(Color.parseColor("#2A1E52"));
-                    sel.setCornerRadius(dp(16));
-                    cell.setBackground(sel);
-                }
-                cell.addView(iconTile(ENGINE_ICONS[ei],
-                                selected ? VIOLET : MUTED, CARD2),
-                        new LinearLayout.LayoutParams(dp(42), dp(42)));
-                TextView name = tv(e[1], 15, TXT, true);
-                name.setPadding(0, 0, dp(12), 0);
-                cell.addView(name, new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-                FrameLayout info = circleBtn(IconView.INFO, FAINT);
-                info.setLayoutParams(new LinearLayout.LayoutParams(dp(34), dp(34)));
-                info.setOnClickListener(v -> toast(e[2]));
-                cell.addView(info);
-                cell.addView(new UiViews.RadioView(this, selected),
-                        new LinearLayout.LayoutParams(dp(26), dp(26)));
-                cell.setOnClickListener(v -> {
-                    prefs().edit().putString("engine", e[0]).apply();
-                    rebuildEngineSheet(content);
-                });
-                content.addView(cell);
-            }
-        }
-        // Engine-specific settings only after selection.
-        if ("firefox".equals(engine())) {
-            enginesPage = content;
-            firefoxPanelView = firefoxPanel();
-            content.addView(firefoxPanelView);
-        }
-        LinearLayout done = primaryButton("تأیید انتخاب", -1);
-        done.setOnClickListener(v -> {
-            if (engineDialog != null) engineDialog.dismiss();
-            showTab(0);
-        });
-        content.addView(done);
     }
 
     private View enginesTab() {
@@ -1528,10 +1723,84 @@ public class MainActivity extends Activity {
     }
 
 
+    // ---------- v4.1 dedicated Firefox tab ----------
+
+    private View firefoxTab() {
+        LinearLayout page = new LinearLayout(this);
+        page.addView(pageHeader("فایرفاکس", "تنظیمات اتصال فایرفاکس",
+                circleBtn(IconView.GLOBE, VIOLET)));
+        boolean signedIn = FirefoxAuth.isSessionToken(
+                Store.firefoxSession(this));
+        boolean busy = VpnEngineService.running
+                || VpnEngineService.connecting;
+        LinearLayout connectCard = card();
+        LinearLayout head = row();
+        TextView symbol = previewTv("F", 16,
+                Color.parseColor("#BDA4FF"), true);
+        symbol.setGravity(Gravity.CENTER);
+        symbol.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        symbol.setTextDirection(View.TEXT_DIRECTION_LTR);
+        symbol.setBackground(roundedBg(
+                Color.parseColor("#13A58AFF"), 12, 0));
+        LinearLayout.LayoutParams symLp = lp(dp(42), dp(42));
+        symLp.setMarginEnd(dp(12));
+        head.addView(symbol, symLp);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutDirection(dir());
+        texts.addView(tv("Firefox", 16, TXT, true));
+        texts.addView(tv("firefox".equals(engine())
+                ? "موتور فعلی" : "تنظیمات اتصال فایرفاکس", 12, MUTED, false));
+        head.addView(texts, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        connectCard.addView(head);
+        LinearLayout connect = primaryButton(
+                busy ? "قطع اتصال" : "اتصال با فایرفاکس", -1);
+        ((LinearLayout.LayoutParams) connect.getLayoutParams())
+                .setMargins(0, dp(14), 0, 0);
+        connect.setOnClickListener(v -> {
+            if (VpnEngineService.running || VpnEngineService.connecting) {
+                onPower();
+            } else if (!FirefoxAuth.isSessionToken(
+                    Store.firefoxSession(this))) {
+                toast("اول وارد حساب موزیلا شو");
+            } else {
+                prefs().edit().putString("engine", "firefox")
+                        .putBoolean("home_engine_saved", true).apply();
+                editorOpen = false;
+                startConnect("firefox", false, false);
+            }
+        });
+        connectCard.addView(connect);
+        if (!"firefox".equals(engine())) {
+            LinearLayout choose = outlineButton(
+                    "انتخاب فایرفاکس به‌عنوان موتور", -1);
+            ((LinearLayout.LayoutParams) choose.getLayoutParams())
+                    .setMargins(0, dp(8), 0, 0);
+            choose.setOnClickListener(v -> {
+                prefs().edit().putString("engine", "firefox")
+                        .putBoolean("home_engine_saved", true).apply();
+                editorOpen = false;
+                toast("فایرفاکس به‌عنوان موتور انتخاب شد");
+                showTab(7);
+            });
+            connectCard.addView(choose);
+        }
+        page.addView(connectCard);
+        // Sign-in/out, quota, last error, country picker (all here).
+        enginesPage = page;
+        firefoxPanelView = firefoxPanel();
+        page.addView(firefoxPanelView);
+        page.addView(linksRow());
+        page.addView(copyright());
+        return scroll(page);
+    }
+
     /** Rebuild the Firefox panel in place (issue 7), keeping scroll. */
     private void refreshFirefoxPanel() {
-        if (advancedOpen || !"firefox".equals(engine())
-                || enginesPage == null || firefoxPanelView == null) return;
+        if (enginesPage == null || firefoxPanelView == null) return;
+        if (tab != 7 && (advancedOpen || !"firefox".equals(engine())))
+            return;
         int idx = enginesPage.indexOfChild(firefoxPanelView);
         if (idx < 0) return;
         View fresh = firefoxPanel();
@@ -3159,6 +3428,15 @@ public class MainActivity extends Activity {
             stop.setAction(VpnEngineService.ACTION_STOP);
             startService(stop);
         } else {
+            // Power with the editor open confirms the draft first, so
+            // what is selected on screen is what connects.
+            if (tab == 0 && homeEditorOpen()) {
+                if (!saveEngineDraft()) {
+                    toast("موتور دلخواهت را انتخاب کن");
+                    return;
+                }
+                rebuildHome();
+            }
             startConnect(engine(), false, false);
         }
     }

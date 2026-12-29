@@ -1,3 +1,70 @@
+# Hex Pro VPN 4.1 — preview home + Firefox tab (2026-12-29)
+
+VersionCode 20, versionName 4.1, minSdk 24. Same package
+(`ir.hamid.xrayvpn`) and signing keystore, installs over 4.0
+preserving data. Output APK: `HamidVPN-Pro-v4.1.apk`.
+Tests: 215/215 JVM.
+
+Changes (owner design spec, `preview.html`):
+- Home rebuilt exactly as the preview: brand hex logo +
+  "Hex Pro VPN" (lilac VPN), radial purple hero
+  (#302054 → #15132a → #0b0c16), the three layered mountain
+  paths, glass hex power button 148×158dp with violet glow,
+  status title/subtitle, and the radius-29 sheet with handle.
+- Connection engine editor in the sheet: موتور اتصال heading,
+  انتخاب هوشمند (پیشنهادی badge, bolt icon, radio-check) /
+  انتخاب دستی (sliders icon); manual groups Psiphon (۳ روش:
+  Psiphon, Psiphon over WARP, WARP over Psiphon), WARP
+  (۲ روش: MASQUE, WireGuard), Firefox, Aether, Xray — letter
+  symbols, counts, arrows, purple chosen subrows.
+- Gradient apply button: تأیید انتخاب, or تأیید <engine> in
+  manual mode (disabled until an engine is picked). After
+  saving, the sheet collapses to the summary card
+  (موتور اتصال + current engine + تغییر موتور ‹); tapping it
+  reopens the editor with the saved choice. The choice is the
+  real saved engine preference; tapping power with the editor
+  open confirms the draft first, then connects that engine.
+- Hero adapts to real state: connecting (stage subtitle,
+  blue-tinted glass, progress arc, stage bar + cancel in the
+  sheet), connected/verified (clock, exit country, ping, IP),
+  tunnel-up-unverified, and error (message + retry/log in the
+  sheet). Idle subtitle shows the saved selection.
+- Dedicated Firefox tab in the bottom nav (Home, Profiles,
+  Firefox, Tools, Settings): connect/disconnect, select as
+  engine, Mozilla sign-in/out, country + ping picker, quota
+  and last error — no longer buried in the engines page.
+- Persian (default, RTL) and English (LTR) throughout,
+  including all new home/Firefox strings. Other tabs and
+  features unchanged.
+
+Not yet tested on a real phone.
+
+## نسخه ۴.۱ — خانه‌ی پیش‌نمایش و تب فایرفاکس
+
+نسخه ۴.۱ (versionCode 20)، حداقل اندروید ۲۴، همان پکیج و
+کلید امضا؛ روی ۴.۰ نصب می‌شود و اطلاعات حفظ می‌شود.
+تست‌ها: ۲۱۵/۲۱۵.
+
+- خانه دقیقاً مثل فایل پیش‌نمایش: لوگوی شش‌ضلعی و Hex Pro VPN
+  با VPN یاسی، پس‌زمینه‌ی شعاعی بنفش، کوه‌های لایه‌ای،
+  دکمه‌ی شش‌ضلعی شیشه‌ای با هاله‌ی بنفش، عنوان و زیرعنوان
+  وضعیت و پنل پایین با گوشه‌های گرد و دستگیره.
+- ویرایشگر موتور اتصال داخل پنل: انتخاب هوشمند (برچسب
+  پیشنهادی) و انتخاب دستی با گروه‌های Psiphon (۳ روش)،
+  WARP (۲ روش)، Firefox، Aether و Xray؛ ردیف انتخاب‌شده
+  بنفش می‌شود.
+- دکمه‌ی تأیید گرادیانی؛ بعد از ذخیره، کارت خلاصه با موتور
+  فعلی و «تغییر موتور» نمایش داده می‌شود و با لمس آن
+  ویرایشگر دوباره باز می‌شود. انتخاب ذخیره‌شده همان موتور
+  واقعی اتصال است.
+- وضعیت واقعی روی خانه دیده می‌شود: در حال اتصال با مرحله،
+  اتصال امن با زمان و کشور و پینگ، و خطا با تلاش مجدد.
+- تب اختصاصی فایرفاکس در نوار پایین: اتصال/قطع، ورود و خروج
+  حساب موزیلا، انتخاب کشور و پینگ، سهمیه و آخرین خطا.
+- فارسی پیش‌فرض و انگلیسی مثل قبل در همه‌ی بخش‌ها.
+
+هنوز روی گوشی واقعی تست نشده است.
+
 # Hex Pro VPN 4.0 — UI redesign (2026-12-29)
 
 VersionCode 19, versionName 4.0, minSdk 24. Same package

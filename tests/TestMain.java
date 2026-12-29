@@ -354,6 +354,12 @@ public class TestMain {
         check("v40 auto name", CountryLatency.name("",true).equals("Automatic"));
         check("v40 flag", CountryLatency.flagEmoji("NL").length()>0);
         check("v40 i18n nav", I18n.has("خانه") && I18n.has("ابزارها") && I18n.has("تنظیمات"));
+        // v4.1 preview home + Firefox tab i18n
+        check("v41 i18n smart", I18n.has("انتخاب هوشمند") && I18n.has("پیشنهادی"));
+        check("v41 i18n editor", I18n.has("موتورهای اتصال") && I18n.has("۳ روش") && I18n.has("۲ روش"));
+        check("v41 i18n apply", I18n.has("تأیید ") && I18n.has("تأیید انتخاب"));
+        check("v41 i18n hero", I18n.has("انتخاب هوشمند مسیر اتصال") && I18n.has("موتور انتخاب‌شده · "));
+        check("v41 i18n firefox tab", I18n.has("اتصال با فایرفاکس") && I18n.has("تنظیمات اتصال فایرفاکس") && I18n.has("فایرفاکس"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }
