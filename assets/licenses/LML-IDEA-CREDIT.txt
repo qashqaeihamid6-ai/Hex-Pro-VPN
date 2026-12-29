@@ -10,3 +10,10 @@ marker) was inspired by the approach of LML VPN
 GPL-3.0. No code was taken from that project; only the connection
 method idea. Its Android source tree is not in that repository
 (docs/BUILD.md), so the desktop engine logic was read as text.
+
+v4.3 ideas (same project, ideas only, no code/design taken):
+- "Three steps to connect" first-run guidance on home (gone after
+  the first verified connection).
+- Fastest known path first: a per-network SNI that already worked
+  is trusted immediately instead of re-probing on every connect.
+No SNI scanner was added, per the owner's instruction.

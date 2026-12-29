@@ -36,6 +36,16 @@ public final class SniProbe {
         return Compat.join(",", SNI_LIST);
     }
 
+    /**
+     * v4.3 (fastest known path first, LML idea): a name that already
+     * handshook on this network is trusted without re-probing, so a
+     * repeat connect skips the probe delay entirely. Probe only when
+     * nothing is remembered for this network yet.
+     */
+    public static boolean shouldProbe(String rememberedSni) {
+        return rememberedSni == null || rememberedSni.trim().isEmpty();
+    }
+
     /** Probe one name; true if TLS handshake completes. */
     public static boolean probeOne(String gateway, String sni, int timeoutMs) {
         Socket raw = new Socket();

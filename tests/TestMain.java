@@ -369,6 +369,52 @@ public class TestMain {
         check("v41 i18n apply", I18n.has("تأیید ") && I18n.has("تأیید انتخاب"));
         check("v41 i18n hero", I18n.has("انتخاب هوشمند مسیر اتصال") && I18n.has("موتور انتخاب‌شده · "));
         check("v41 i18n firefox tab", I18n.has("اتصال با فایرفاکس") && I18n.has("تنظیمات اتصال فایرفاکس") && I18n.has("فایرفاکس"));
+        // v4.3 Firefox Google sign-in policy + LML-inspired speed/UI
+        check("v43 nav mozilla ok", FirefoxLoginPolicy.navigationAllowed(
+            "https://accounts.firefox.com/?context=oauth_webchannel_v1"));
+        check("v43 nav google oauth ok", FirefoxLoginPolicy.navigationAllowed(
+            "https://accounts.google.com/o/oauth2/v2/auth?client_id=x"));
+        check("v43 nav google http blocked", !FirefoxLoginPolicy.navigationAllowed(
+            "http://accounts.google.com/o/oauth2/v2/auth"));
+        check("v43 nav google lookalike blocked", !FirefoxLoginPolicy.navigationAllowed(
+            "https://accounts.google.com.evil.example/o/oauth2"));
+        check("v43 nav google subdomain blocked", !FirefoxLoginPolicy.navigationAllowed(
+            "https://evil.accounts.google.com/"));
+        check("v43 nav mozilla lookalike blocked", !FirefoxLoginPolicy.navigationAllowed(
+            "https://accounts.firefox.com.evil.example/"));
+        check("v43 nav userinfo trick blocked", !FirefoxLoginPolicy.navigationAllowed(
+            "https://accounts.firefox.com@evil.example/"));
+        check("v43 nav other provider blocked", !FirefoxLoginPolicy.navigationAllowed(
+            "https://appleid.apple.com/auth/authorize"));
+        check("v43 bridge only accounts origin",
+            FirefoxLoginPolicy.bridgeAllowed("https://accounts.firefox.com/oauth")
+            && !FirefoxLoginPolicy.bridgeAllowed("https://accounts.google.com/")
+            && !FirefoxLoginPolicy.bridgeAllowed("https://www.mozilla.org/")
+            && !FirefoxLoginPolicy.bridgeAllowed(
+                "https://accounts.firefox.com@evil.example/"));
+        check("v43 google url detect", FirefoxLoginPolicy.isGoogleOAuthUrl(
+            "https://accounts.google.com/signin/oauth/error")
+            && !FirefoxLoginPolicy.isGoogleOAuthUrl(
+                "https://accounts.firefox.com/"));
+        check("v43 google block by text", FirefoxLoginPolicy.looksLikeGoogleBlock(
+            "https://accounts.google.com/signin/oauth/error",
+            "Error 403: disallowed_useragent"));
+        check("v43 google block by policy text", FirefoxLoginPolicy.looksLikeGoogleBlock(
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "This browser or app may not be secure."));
+        check("v43 google normal page not block", !FirefoxLoginPolicy.looksLikeGoogleBlock(
+            "https://accounts.google.com/o/oauth2/v2/auth",
+            "Choose an account to continue to Mozilla"));
+        check("v43 host parse port+case", "accounts.google.com".equals(
+            FirefoxLoginPolicy.hostOf("https://Accounts.Google.COM:443/x?y=1")));
+        check("v43 remembered sni skips probe",
+            !SniProbe.shouldProbe("android.chat.openai.com")
+            && SniProbe.shouldProbe("") && SniProbe.shouldProbe(null));
+        check("v43 i18n google fallback", I18n.has("گوگل ورود داخل اپ را مسدود کرد")
+            && I18n.has("باز کردن ورود موزیلا در مرورگر گوشی")
+            && I18n.has("برگشت به ورود با ایمیل همین‌جا"));
+        check("v43 i18n three steps", I18n.has(
+            "سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود."));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

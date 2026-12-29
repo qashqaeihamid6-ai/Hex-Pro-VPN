@@ -109,7 +109,8 @@ public class MainActivity extends Activity {
             summaryCurrentTv,
             countryTv, ipTv, pingTv, engineTv, bannerSubTv;
     private IconView pillIcon, bannerIcon;
-    private LinearLayout pillBox, bannerBox, stageCard, errorCard;
+    private LinearLayout pillBox, bannerBox, stageCard, errorCard,
+            firstRunCard;
     private TextView stageTitleTv, stageSecTv, errorMetaTv, errorLogTv;
     private StageBar stageBar;
     private TextView downValTv, downUnitTv, upValTv, upUnitTv,
@@ -947,6 +948,25 @@ public class MainActivity extends Activity {
         errorCard.addView(logShort);
         errorCard.setVisibility(View.GONE);
         box.addView(errorCard);
+
+        // v4.3 (LML idea, ideas only): clear three-step guidance
+        // for a first-time user, gone for good after the first
+        // verified connection so home stays decluttered.
+        firstRunCard = new LinearLayout(this);
+        firstRunCard.setOrientation(LinearLayout.VERTICAL);
+        firstRunCard.setLayoutDirection(dir());
+        firstRunCard.setPadding(dp(4), dp(14), dp(4), 0);
+        TextView steps = previewTv(
+                "سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار "
+                + "۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر "
+                + "خودش انتخاب می‌شود.",
+                12, Color.parseColor("#A5A2BD"), false);
+        steps.setLineSpacing(dp(4), 1f);
+        firstRunCard.addView(steps);
+        firstRunCard.setVisibility(
+                prefs().getBoolean("has_connected_once", false)
+                        ? View.GONE : View.VISIBLE);
+        box.addView(firstRunCard);
         return box;
     }
 
@@ -1457,6 +1477,17 @@ public class MainActivity extends Activity {
                 stageBar.setFrac(prog >= 0 ? prog : 0.15f);
             }
         }
+        if (running && exitVerified
+                && !prefs().getBoolean("has_connected_once", false)) {
+            prefs().edit().putBoolean("has_connected_once", true).apply();
+        }
+        if (firstRunCard != null) {
+            firstRunCard.setVisibility(
+                    !running && !connecting
+                            && !prefs().getBoolean(
+                                    "has_connected_once", false)
+                            ? View.VISIBLE : View.GONE);
+        }
         if (errorCard != null) {
             boolean showError = !running && !connecting
                     && !VpnEngineService.lastError.isEmpty();
@@ -1879,6 +1910,15 @@ public class MainActivity extends Activity {
         login.setOnClickListener(v -> startActivityForResult(
                 new Intent(this, FirefoxLoginActivity.class), REQ_FIREFOX));
         box.addView(login);
+        if (!signedIn) {
+            TextView googleNote = tv(I18n.t(
+                    "ورود با گوگل ممکن است توسط گوگل داخل اپ مسدود شود؛ "
+                    + "اگر نشد با ایمیل و رمز موزیلا وارد شو."),
+                    12, MUTED, false);
+            googleNote.setPadding(0, dp(8), 0, dp(2));
+            googleNote.setLineSpacing(dp(3), 1f);
+            box.addView(googleNote);
+        }
         LinearLayout paste = outlineButton("چسباندن توکن نشست (پیشرفته)", -1);
         paste.setOnClickListener(v -> pasteFirefoxTokenDialog());
         box.addView(paste);

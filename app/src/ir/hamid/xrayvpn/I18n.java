@@ -40,6 +40,15 @@ public final class I18n {
         EN_TABLE.put("ورود دوباره با موزیلا", "Sign in again with Mozilla");
         EN_TABLE.put("ورود با حساب موزیلا", "Sign in with Mozilla account");
         EN_TABLE.put("چسباندن توکن نشست (پیشرفته)", "Paste session token (advanced)");
+        EN_TABLE.put("گوگل ورود داخل اپ را مسدود کرد", "Google blocked sign-in inside the app");
+        EN_TABLE.put("گوگل طبق سیاست امنیتی‌اش اجازه‌ی ورود با حساب گوگل داخل مرورگر داخلی اپ‌ها را نمی‌دهد. دو راه داری: با ایمیل و رمز موزیلا همین‌جا وارد شو، یا ورود موزیلا را در مرورگر گوشی باز کن و بعد توکن نشست را در تب فایرفاکس بچسبان (پیشرفته).", "Google's security policy does not allow Google sign-in inside an app's built-in browser. You have two options: sign in here with your Mozilla email and password, or open Mozilla sign-in in your phone browser and then paste the session token in the Firefox tab (advanced).");
+        EN_TABLE.put("باز کردن ورود موزیلا در مرورگر گوشی", "Open Mozilla sign-in in phone browser");
+        EN_TABLE.put("برگشت به ورود با ایمیل همین‌جا", "Back to email sign-in here");
+        EN_TABLE.put("بستن و چسباندن توکن در تب فایرفاکس", "Close and paste token in Firefox tab");
+        EN_TABLE.put("مرورگری روی گوشی پیدا نشد", "No browser found on this phone");
+        EN_TABLE.put("ورود با گوگل ممکن است توسط گوگل داخل اپ مسدود شود؛ اگر نشد با ایمیل و رمز موزیلا وارد شو.", "Google may block Google sign-in inside the app; if it does, sign in with your Mozilla email and password.");
+        EN_TABLE.put("سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود.", "Three steps to connect: 1) keep Smart choice 2) tap the hexagon button 3) done; the best path is picked for you.");
+        EN_TABLE.put("SNI ذخیره‌شده‌ی این شبکه بدون پروب دوباره استفاده شد: ", "Saved SNI for this network reused without re-probing: ");
         EN_TABLE.put("خروج از حساب موزیلا", "Sign out of Mozilla account");
         EN_TABLE.put("از حساب موزیلا خارج شدی", "Signed out of Mozilla account");
         EN_TABLE.put("کشور خروجی فایرفاکس: ", "Firefox exit country: ");

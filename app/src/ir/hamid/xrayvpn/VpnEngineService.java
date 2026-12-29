@@ -660,10 +660,21 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             try {
                 String rememberedSni = getSharedPreferences("hamid_xray", MODE_PRIVATE)
                         .getString("sni_ok_" + netKey, "");
-                String[] names = rememberedSni.isEmpty() ? SniProbe.SNI_LIST
-                        : prepend(rememberedSni, SniProbe.SNI_LIST);
-                setStatus(gen, I18n.t("بررسی سریع SNIها…"));
-                String winner = SniProbe.probe(SniProbe.GATEWAY, names, 4000, 1500);
+                // v4.3: fastest known path first (LML idea, ideas
+                // only) — a name that already worked on this network
+                // is trusted at once; probing again only delayed
+                // every repeat connect. If it has gone stale, the
+                // fragment/plain stages still follow.
+                String winner;
+                if (!SniProbe.shouldProbe(rememberedSni)) {
+                    winner = rememberedSni.trim();
+                    logEvent(I18n.t("SNI ذخیره‌شده‌ی این شبکه بدون پروب دوباره استفاده شد: ")
+                            + winner);
+                } else {
+                    setStatus(gen, I18n.t("بررسی سریع SNIها…"));
+                    winner = SniProbe.probe(SniProbe.GATEWAY,
+                            SniProbe.SNI_LIST, 4000, 1500);
+                }
                 if (winner != null && !winner.isEmpty()) {
                     logEvent(I18n.t("SNI برنده: ") + winner);
                     getSharedPreferences("hamid_xray", MODE_PRIVATE).edit()
@@ -713,14 +724,6 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         engineLabel = labelOf(mode);
         connectedName = NetUtil.countryFa(exitLoc)
                 + (endpoint.isEmpty() ? "" : " · " + endpoint);
-    }
-
-
-    private static String[] prepend(String first, String[] rest) {
-        java.util.List<String> out = new java.util.ArrayList<>();
-        out.add(first);
-        for (String r : rest) if (!r.equals(first)) out.add(r);
-        return out.toArray(new String[0]);
     }
 
     /** Firefox engine: auth -> Guardian pass -> server probe -> SOCKS5 -> TUN.

@@ -1,3 +1,38 @@
+# Hex Pro VPN 4.3 — Firefox Google sign-in + faster repeat connect (2026-12-30)
+
+VersionCode 22, versionName 4.3, minSdk 24. Same package
+(`ir.hamid.xrayvpn`) and signing keystore, installs over 4.2
+preserving data. Output APK: `HamidVPN-Pro-v4.3.apk`.
+Tests: 237/237 JVM.
+
+Changes:
+- Firefox Google sign-in: Mozilla's "Continue with Google" button
+  did nothing because v3.4 confined sign-in WebView navigation to
+  Mozilla domains. v4.3 allows exactly `accounts.google.com`
+  (HTTPS only, no subdomains/look-alikes) for the OAuth leg, via a
+  pure-Java, JVM-tested policy (`FirefoxLoginPolicy`). The
+  WebChannel JS bridge is still injected/accepted only on the exact
+  `https://accounts.firefox.com` origin, and the bridge object is
+  removed from the WebView entirely while a Google page is shown.
+- Google may still refuse OAuth inside an embedded WebView
+  (Error 403 `disallowed_useragent`, its secure-browser policy).
+  That page is now detected and an honest fallback panel offers:
+  open Mozilla sign-in in the phone browser, return to email
+  sign-in in-app, or close and paste a session token in the
+  Firefox tab (advanced). The Firefox tab also warns about this
+  before sign-in. Whether Google lets the in-app flow through on a
+  real phone is unproven; email/password sign-in always works.
+- Faster repeat connect (LML VPN idea, ideas only, credited; no
+  SNI scanner added): a per-network SNI that already handshook is
+  trusted immediately instead of re-probing on every connect,
+  saving the probe delay; fragment/plain stages still follow if it
+  went stale.
+- Home first-run guidance (LML "three steps" idea, ideas only):
+  a short three-step hint for new users that disappears for good
+  after the first verified connection.
+
+Not yet tested on a real phone.
+
 # Hex Pro VPN 4.2 — all Firefox countries + live protocol on home (2026-12-29)
 
 VersionCode 21, versionName 4.2, minSdk 24. Same package
