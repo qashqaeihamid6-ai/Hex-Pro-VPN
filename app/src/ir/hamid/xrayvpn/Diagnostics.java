@@ -87,8 +87,7 @@ public final class Diagnostics {
         boolean signedIn = FirefoxAuth.isSessionToken(Store.firefoxSession(ctx));
         line(sb, p, "[firefox:login] " + (signedIn
                 ? I18n.t("نشست موزیلا موجود است") : I18n.t("نشست موزیلا نیست")));
-        String lastErr = ctx.getSharedPreferences("hamid_xray", Context.MODE_PRIVATE)
-                .getString("firefox_last_error", "");
+        String lastErr = Store.firefoxLastError(ctx);
         if (!lastErr.isEmpty()) line(sb, p, I18n.t("آخرین خطای فایرفاکس: ") + lastErr);
         dns(sb, p, "api.accounts.firefox.com");
         tcp(sb, p, "[firefox:token] api.accounts.firefox.com:443",
@@ -98,12 +97,20 @@ public final class Diagnostics {
                 "firefox.settings.services.mozilla.com", 443);
         try {
             java.util.List<FirefoxServers.Server> all = FirefoxServers.fetch();
-            java.util.List<FirefoxServers.Server> ranked =
-                    FirefoxServers.rank(all, 12, 4000);
-            int ok = 0;
-            for (FirefoxServers.Server srv : ranked) if (srv.probeMs >= 0) ok++;
-            line(sb, p, "[firefox:servers] " + all.size() + " servers");
-            line(sb, p, "[firefox:probe] " + ok + "/12 reachable"
+            String country = Store.firefoxCountry(ctx);
+            java.util.List<FirefoxServers.Server> cands =
+                    FirefoxServers.candidates(all, country, "");
+            // Probe beyond the first group of 12 while few answer,
+            // within a time budget; report probed/total honestly.
+            FirefoxServers.RankResult rr =
+                    FirefoxServers.rankGrouped(cands, 12, 4000, 20000, 6);
+            java.util.List<FirefoxServers.Server> ranked = rr.ranked;
+            line(sb, p, "[firefox:servers] " + all.size() + " servers, "
+                    + cands.size() + " candidates"
+                    + (country.isEmpty() ? "" : " country=" + country));
+            line(sb, p, "[firefox:probe] " + rr.reachable + "/" + rr.probed
+                    + " reachable (probed " + rr.probed + "/" + rr.total
+                    + " in " + rr.groups + " group(s))"
                     + (ranked.isEmpty() || ranked.get(0).probeMs < 0 ? ""
                        : " best=" + ranked.get(0).key() + " "
                          + ranked.get(0).probeMs + "ms"));
@@ -157,8 +164,8 @@ public final class Diagnostics {
                 }
             });
             reader.start();
-            boolean done = proc.waitFor(6, TimeUnit.SECONDS);
-            if (!done) proc.destroyForcibly();
+            boolean done = Compat.waitFor(proc, 6, TimeUnit.SECONDS);
+            if (!done) proc.destroy(); // destroyForcibly is API 26
             reader.join(1000);
             String first = out.toString().trim();
             if (first.length() > 120) first = first.substring(0, 120);

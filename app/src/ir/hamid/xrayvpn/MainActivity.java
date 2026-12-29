@@ -22,7 +22,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
-import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -41,8 +40,10 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import libv2ray.Libv2ray;
 
@@ -58,6 +59,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_VPN = 10;
     private static final int REQ_QR = 11;
+    private static final int REQ_FIREFOX = 12;
     static final String COPYRIGHT = "© Hamid Qashqaei";
 
     // v2.7 violet-glass design system
@@ -103,6 +105,18 @@ public class MainActivity extends Activity {
     private int lastHomeState = -1;
 
     private String pendingEngine;
+    // v3.3: ticker bound to onStart/onStop (issue 15); the VPN
+    // service itself is independent of this UI timer.
+    private boolean started = false;
+    private boolean pingRunning = false;
+    // Profile rows keyed by link so a ping result updates only its
+    // own row in place (scroll preserved, issue 13).
+    private final Map<String, List<TextView>> profilePingViews = new HashMap<>();
+    private ScrollView profilesScroll;
+    // Firefox panel kept by reference so it can be rebuilt in place
+    // on return from sign-in (issue 7).
+    private LinearLayout enginesPage;
+    private View firefoxPanelView;
     private boolean pendingRescan, pendingNewKey;
 
     private SharedPreferences prefs() {
@@ -138,7 +152,12 @@ public class MainActivity extends Activity {
     }
 
     private int homeState() {
-        if (VpnEngineService.running) return UiViews.STATE_ON;
+        // v3.3 (issue 1): a running tunnel whose exit is not yet
+        // verified shows the blue checking state, never green.
+        if (VpnEngineService.running) {
+            return VpnEngineService.exitVerified
+                    ? UiViews.STATE_ON : UiViews.STATE_CONNECTING;
+        }
         if (VpnEngineService.connecting) return UiViews.STATE_CONNECTING;
         return UiViews.STATE_OFF;
     }
@@ -160,6 +179,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         profiles = Store.load(this);
+        selectedProfile(); // one-time index->link migration (issue 10)
 
         FrameLayout root = new FrameLayout(this);
         root.setLayoutDirection(dir());
@@ -181,11 +201,37 @@ public class MainActivity extends Activity {
         root.addView(column, match());
         setContentView(root);
         showTab(0);
+        // Ticker starts in onStart (issue 15).
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
+        // Single timer: drop any queued copy before posting, so
+        // returning to the app never stacks tickers (issue 15).
+        handler.removeCallbacks(ticker);
         handler.post(ticker);
     }
 
     @Override
+    protected void onStop() {
+        started = false;
+        handler.removeCallbacks(ticker);
+        super.onStop();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Back from Mozilla sign-in (or anywhere): rebuild the
+        // Firefox panel so sign-in/country/error are fresh (issue 7).
+        refreshFirefoxPanel();
+    }
+
+    @Override
     protected void onDestroy() {
+        started = false;
         handler.removeCallbacks(ticker);
         super.onDestroy();
     }
@@ -809,7 +855,9 @@ public class MainActivity extends Activity {
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
+            if (!started) return;
             refreshHome();
+            handler.removeCallbacks(this);
             handler.postDelayed(this, 500);
         }
     };
@@ -831,7 +879,14 @@ public class MainActivity extends Activity {
                 / VpnEngineService.scanStageTotal : -1f;
         powerView.setState(state, prog);
         brandVpnTv.setTextColor(accent);
-        statusPillTv.setText(running ? I18n.t("محافظت شده")
+        // v3.3 (issue 1): green/protected only after exit verification.
+        boolean exitVerified = VpnEngineService.exitVerified;
+        boolean exitChecking = VpnEngineService.exitChecking;
+        long lastVerifiedAt = VpnEngineService.lastVerifiedAt;
+        statusPillTv.setText(running
+                ? I18n.t(exitVerified ? "محافظت شده"
+                        : exitChecking ? "در حال بررسی خروجی…"
+                        : "خروجی تأیید نشده")
                 : connecting ? I18n.t("در حال اتصال") : I18n.t("قطع است"));
         statusPillTv.setTextColor(accent);
         pillIcon.setIcon(running ? IconView.SHIELD
@@ -842,11 +897,26 @@ public class MainActivity extends Activity {
 
         long elapsed = running && VpnEngineService.connectedSince > 0
                 ? (System.currentTimeMillis() - VpnEngineService.connectedSince) / 1000 : 0;
-        if (running) {
+        if (running && exitVerified) {
             statusTv.setText(I18n.t("اتصال امن برقرار است"));
-            subtitleTv.setText(faClock(elapsed));
+            subtitleTv.setText(faClock(elapsed)
+                    + (lastVerifiedAt > 0
+                            ? " · " + I18n.t("تأیید خروجی ")
+                                    + faNum(new java.text.SimpleDateFormat(
+                                            "HH:mm:ss", Locale.US).format(
+                                            new java.util.Date(lastVerifiedAt)))
+                            : ""));
             subtitleTv.setTextColor(TEAL);
             subtitleTv.setTextSize(17);
+        } else if (running) {
+            // Tunnel up, exit unverified/checking: blue, not green.
+            statusTv.setText(I18n.t(exitChecking
+                    ? "تونل برقرار است؛ بررسی خروجی…"
+                    : "تونل برقرار است؛ خروجی تأیید نشده"));
+            subtitleTv.setText(faClock(elapsed) + " · " + I18n.t(exitChecking
+                    ? "در حال بررسی خروجی…" : "خروجی هنوز تأیید نشده است"));
+            subtitleTv.setTextColor(BLUE);
+            subtitleTv.setTextSize(13);
         } else if (connecting) {
             statusTv.setText(I18n.t("در حال اتصال…"));
             String stage = VpnEngineService.scanStageLabel;
@@ -964,10 +1034,48 @@ public class MainActivity extends Activity {
         while (hist.size() > 40) hist.remove(0);
     }
 
+    // ---- stable profile selection by link (issue 10) ----
+
+    /**
+     * Selected profile, keyed by link via Store.selectedLink.
+     * Migrates the old index selection once; a stale/empty link
+     * falls back to the first profile and persists that choice.
+     */
+    private Profile selectedProfile() {
+        if (profiles.isEmpty()) return null;
+        String link = Store.selectedLink(this);
+        if (link != null && !link.isEmpty()) {
+            for (Profile p : profiles) {
+                if (link.equals(p.link)) {
+                    if (!prefs().getBoolean("selected_link_migrated", false)) {
+                        prefs().edit()
+                                .putBoolean("selected_link_migrated", true).apply();
+                    }
+                    return p;
+                }
+            }
+        }
+        if (!prefs().getBoolean("selected_link_migrated", false)) {
+            prefs().edit().putBoolean("selected_link_migrated", true).apply();
+            int old = Store.selected(this);
+            if (old >= 0 && old < profiles.size()) {
+                Store.setSelectedLink(this, profiles.get(old).link);
+                return profiles.get(old);
+            }
+        }
+        Store.setSelectedLink(this, profiles.get(0).link);
+        return profiles.get(0);
+    }
+
+    private boolean profileExists(String link) {
+        if (link == null) return false;
+        for (Profile p : profiles) if (link.equals(p.link)) return true;
+        return false;
+    }
+
     private String selectedLabel() {
-        int sel = Store.selected(this);
-        return sel >= 0 && sel < profiles.size()
-                ? profiles.get(sel).name : "کانفیگی انتخاب نشده";
+        Profile sel = selectedProfile();
+        return sel != null ? sel.name : "کانفیگی انتخاب نشده";
     }
 
     private String engineLabelOf(String key) {
@@ -1116,7 +1224,12 @@ public class MainActivity extends Activity {
             }
         }
 
-        if ("firefox".equals(engine())) page.addView(firefoxPanel());
+        enginesPage = page;
+        firefoxPanelView = null;
+        if ("firefox".equals(engine())) {
+            firefoxPanelView = firefoxPanel();
+            page.addView(firefoxPanelView);
+        }
 
         // Advanced settings row.
         LinearLayout adv = row();
@@ -1149,37 +1262,57 @@ public class MainActivity extends Activity {
     }
 
 
+    /** Rebuild the Firefox panel in place (issue 7), keeping scroll. */
+    private void refreshFirefoxPanel() {
+        if (tab != 1 || advancedOpen || !"firefox".equals(engine())
+                || enginesPage == null || firefoxPanelView == null) return;
+        int idx = enginesPage.indexOfChild(firefoxPanelView);
+        if (idx < 0) return;
+        View fresh = firefoxPanel();
+        enginesPage.removeViewAt(idx);
+        enginesPage.addView(fresh, idx);
+        firefoxPanelView = fresh;
+    }
+
     private View firefoxPanel() {
         LinearLayout box = card();
         box.setPadding(dp(18), dp(14), dp(18), dp(14));
         boolean signedIn = FirefoxAuth.isSessionToken(Store.firefoxSession(this));
         String email = Store.firefoxEmail(this);
+        if (email == null) email = "";
+        // Translate the fixed part before appending the variable
+        // (email), so English mode never shows Persian (issue 14).
         box.addView(tv(signedIn
-                ? "حساب موزیلا: " + (email.isEmpty() ? "وارد شده" : email)
-                : "هنوز وارد حساب موزیلا نشده‌ای", 14, TXT, true));
-        TextView note = tv("غیررسمی؛ با حساب خودت، ماهانه ۵۰ گیگ رایگان. "
-                + "رمزت فقط در صفحه‌ی خود موزیلا وارد می‌شود.", 12, MUTED, false);
+                ? I18n.t("حساب موزیلا: ")
+                        + (email.isEmpty() ? I18n.t("وارد شده") : email)
+                : I18n.t("هنوز وارد حساب موزیلا نشده‌ای"), 14, TXT, true));
+        TextView note = tv(I18n.t("غیررسمی؛ با حساب خودت، ماهانه ۵۰ گیگ رایگان. "
+                + "رمزت فقط در صفحه‌ی خود موزیلا وارد می‌شود."), 12, MUTED, false);
         note.setPadding(0, dp(4), 0, dp(10));
         box.addView(note);
-        String ffErr = !VpnEngineService.firefoxLastError.isEmpty()
-                ? VpnEngineService.firefoxLastError
-                : prefs().getString("firefox_last_error", "");
-        if (!ffErr.isEmpty()) {
-            TextView err = tv("آخرین خطا: " + ffErr, 12,
+        // Country + last error via Store only (issues 5/6): the old
+        // panel read/wrote hamid_vpn_pro while the service used the
+        // Store file, so they never saw each other's values.
+        String ffErr = VpnEngineService.firefoxLastError;
+        if (ffErr == null || ffErr.isEmpty()) {
+            ffErr = Store.firefoxLastError(this);
+        }
+        if (ffErr != null && !ffErr.isEmpty()) {
+            TextView err = tv(I18n.t("آخرین خطا: ") + I18n.t(ffErr), 12,
                     Color.parseColor("#FF9D9D"), false);
             err.setPadding(0, 0, 0, dp(10));
             box.addView(err);
         }
         if (!VpnEngineService.firefoxQuota.isEmpty()) {
-            TextView q = tv("سهمیه‌ی باقی‌مانده: " + VpnEngineService.firefoxQuota,
-                    13, VIOLET, true);
+            TextView q = tv(I18n.t("سهمیه‌ی باقی‌مانده: ")
+                    + VpnEngineService.firefoxQuota, 13, VIOLET, true);
             q.setPadding(0, 0, 0, dp(10));
             box.addView(q);
         }
         LinearLayout login = primaryButton(
                 signedIn ? "ورود دوباره با موزیلا" : "ورود با حساب موزیلا", -1);
-        login.setOnClickListener(v -> startActivity(
-                new Intent(this, FirefoxLoginActivity.class)));
+        login.setOnClickListener(v -> startActivityForResult(
+                new Intent(this, FirefoxLoginActivity.class), REQ_FIREFOX));
         box.addView(login);
         LinearLayout paste = outlineButton("چسباندن توکن نشست (پیشرفته)", -1);
         paste.setOnClickListener(v -> pasteFirefoxTokenDialog());
@@ -1189,18 +1322,23 @@ public class MainActivity extends Activity {
             out.setOnClickListener(v -> {
                 Store.clearFirefoxSession(this);
                 toast("از حساب موزیلا خارج شدی");
-                showTab(1);
+                refreshFirefoxPanel();
             });
             box.addView(out);
         }
-        String country = prefs().getString("firefox_country", "");
-        TextView cLabel = tv("کشور خروجی فایرفاکس: "
-                + (country.isEmpty() ? "خودکار" : country), 13, TXT, true);
-        cLabel.setPadding(0, dp(12), 0, dp(6));
-        box.addView(cLabel);
+        String country = Store.firefoxCountry(this);
+        if (country == null) country = "";
         String[][] countries = {{"", "خودکار"}, {"US", "آمریکا"}, {"DE", "آلمان"},
                 {"GB", "بریتانیا"}, {"NL", "هلند"}, {"FR", "فرانسه"},
                 {"JP", "ژاپن"}, {"CA", "کانادا"}, {"AU", "استرالیا"}};
+        String countryName = country;
+        for (String[] c : countries) {
+            if (c[0].equals(country)) countryName = I18n.t(c[1]);
+        }
+        TextView cLabel = tv(I18n.t("کشور خروجی فایرفاکس: ") + countryName,
+                13, TXT, true);
+        cLabel.setPadding(0, dp(12), 0, dp(6));
+        box.addView(cLabel);
         // Country chips, 3 per row (v3.2 tidy).
         for (int i = 0; i < countries.length; i += 3) {
             LinearLayout chipRow = row();
@@ -1220,8 +1358,8 @@ public class MainActivity extends Activity {
                 clp.setMargins(dp(4), dp(4), dp(4), dp(4));
                 chip.setLayoutParams(clp);
                 chip.setOnClickListener(v -> {
-                    prefs().edit().putString("firefox_country", c[0]).apply();
-                    showTab(1);
+                    Store.setFirefoxCountry(this, c[0]);
+                    refreshFirefoxPanel();
                 });
                 chipRow.addView(chip);
             }
@@ -1248,10 +1386,14 @@ public class MainActivity extends Activity {
         save.setOnClickListener(v -> {
             String token = input.getText().toString().trim();
             if (FirefoxAuth.isSessionToken(token)) {
-                Store.saveFirefoxSession(this, token, "");
-                toast("توکن ذخیره شد ✅");
-                if (holder[0] != null) holder[0].dismiss();
-                showTab(1);
+                boolean saved = Store.saveFirefoxSession(this, token, "");
+                if (saved && token.equals(Store.firefoxSession(this))) {
+                    toast("توکن ذخیره شد ✅");
+                    if (holder[0] != null) holder[0].dismiss();
+                    refreshFirefoxPanel();
+                } else {
+                    toast("ذخیره‌ی توکن ناموفق بود؛ دوباره تلاش کن");
+                }
             } else {
                 toast("توکن معتبر نیست");
             }
@@ -1895,6 +2037,7 @@ public class MainActivity extends Activity {
     // ---------- profiles tab ----------
 
     private View profilesTab() {
+        profilePingViews.clear();
         LinearLayout page = new LinearLayout(this);
         FrameLayout addBtn = circleBtn(IconView.PLUS, VIOLET);
         addBtn.setOnClickListener(v -> addProfileDialog());
@@ -1918,35 +2061,43 @@ public class MainActivity extends Activity {
             emptySub.setPadding(dp(20), dp(8), dp(20), dp(14));
             page.addView(emptySub);
         } else {
-            int selected = Store.selected(this);
+            Profile selProfile = selectedProfile();
+            String selectedLink = selProfile == null ? "" : selProfile.link;
             for (int i = 0; i < profiles.size(); i++) {
-                final int idx = i;
                 Profile p = profiles.get(i);
+                final String link = p.link;
+                boolean isSelected = link != null && link.equals(selectedLink);
                 LinearLayout c = card();
                 LinearLayout cell = row();
-                cell.addView(new UiViews.RadioView(this, idx == selected),
+                cell.addView(new UiViews.RadioView(this, isSelected),
                         new LinearLayout.LayoutParams(dp(28), dp(28)));
                 LinearLayout texts = new LinearLayout(this);
                 texts.setOrientation(LinearLayout.VERTICAL);
                 texts.setLayoutDirection(dir());
                 texts.setPadding(0, 0, dp(13), 0);
                 texts.addView(tv(p.name, 15,
-                        idx == selected ? VIOLET : TXT, true));
-                String ping = p.ping > 0 ? I18n.t("پینگ ") + faNum(p.ping) + " ms"
-                        : p.ping == -2 ? I18n.t("پاسخ نداد") : I18n.t("پینگ تست نشده");
-                TextView pingTv2 = tv(ping, 12, MUTED, false);
+                        isSelected ? VIOLET : TXT, true));
+                TextView pingTv2 = tv(pingText(p.ping), 12, MUTED, false);
                 pingTv2.setPadding(0, dp(2), 0, 0);
                 texts.addView(pingTv2);
+                // Row registry by link: ping results update only this
+                // row, no tab rebuild, scroll preserved (issue 13).
+                List<TextView> rows = profilePingViews.get(link);
+                if (rows == null) {
+                    rows = new ArrayList<>();
+                    profilePingViews.put(link, rows);
+                }
+                rows.add(pingTv2);
                 cell.addView(texts, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
                 c.addView(cell);
                 c.setOnClickListener(v -> {
-                    Store.setSelected(this, idx);
+                    Store.setSelectedLink(this, link);
                     prefs().edit().putString("engine", "xray").apply();
                     showTab(4);
                 });
                 c.setOnLongClickListener(v -> {
-                    deleteProfileDialog(idx, p.name);
+                    deleteProfileDialog(link, p.name);
                     return true;
                 });
                 page.addView(c);
@@ -1989,7 +2140,13 @@ public class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         info.addView(infoRow);
         page.addView(info);
-        return scroll(page);
+        profilesScroll = scroll(page);
+        return profilesScroll;
+    }
+
+    private String pingText(long ping) {
+        return ping > 0 ? I18n.t("پینگ ") + faNum(ping) + " ms"
+                : ping == -2 ? I18n.t("پاسخ نداد") : I18n.t("پینگ تست نشده");
     }
 
     // ---------- bottom-sheet dialogs ----------
@@ -2166,7 +2323,7 @@ public class MainActivity extends Activity {
         holder[0] = showSheet(content);
     }
 
-    private void deleteProfileDialog(int idx, String name) {
+    private void deleteProfileDialog(String link, String name) {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setLayoutDirection(dir());
@@ -2177,9 +2334,34 @@ public class MainActivity extends Activity {
                 .setMargins(0, dp(16), 0, dp(4));
         confirm.setOnClickListener(v -> {
             if (holder[0] != null) holder[0].dismiss();
+            // Resolve by link at confirm time, not a stale index:
+            // deleting another profile keeps the selection; deleting
+            // the selected one picks (and shows) a replacement
+            // (issue 10).
+            Profile selBefore = selectedProfile();
+            boolean wasSelected = selBefore != null
+                    && link != null && link.equals(selBefore.link);
+            int idx = -1;
+            for (int i = 0; i < profiles.size(); i++) {
+                if (link != null && link.equals(profiles.get(i).link)) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) { showTab(4); return; }
             profiles.remove(idx);
             Store.save(this, profiles);
-            Store.setSelected(this, 0);
+            if (wasSelected && !profileExists(link)) {
+                if (profiles.isEmpty()) {
+                    Store.setSelectedLink(this, "");
+                } else {
+                    Profile repl = profiles.get(
+                            Math.min(idx, profiles.size() - 1));
+                    Store.setSelectedLink(this, repl.link);
+                    toast(repl.name);
+                }
+            }
+            // else: selection link untouched, so it stays selected.
             showTab(4);
         });
         content.addView(confirm);
@@ -2204,8 +2386,14 @@ public class MainActivity extends Activity {
                     String decoded = body;
                     if (!body.contains("://")) {
                         try {
-                            decoded = new String(Base64.decode(
-                                    body.trim(), Base64.DEFAULT), StandardCharsets.UTF_8);
+                            // Compat is API-24-safe (issue 4); normalize
+                            // standard base64 to url-safe + padding.
+                            String b64 = body.trim()
+                                    .replace('+', '-').replace('/', '_')
+                                    .replaceAll("\\s", "");
+                            while (b64.length() % 4 != 0) b64 += "=";
+                            decoded = new String(Compat.b64UrlDecode(b64),
+                                    StandardCharsets.UTF_8);
                         } catch (Exception ignored) {
                         }
                     }
@@ -2229,7 +2417,7 @@ public class MainActivity extends Activity {
                 importText(content.subscriptionUrl);
                 break;
             case LINKS:
-                addLinks(String.join("\n", content.links));
+                addLinks(Compat.join("\n", content.links));
                 break;
             default:
                 toast("این QR کانفیگ معتبر Xray نیست");
@@ -2239,13 +2427,13 @@ public class MainActivity extends Activity {
 
     private void addLinks(String text) {
         int added = 0;
-        int firstAdded = -1;
+        String firstAddedLink = null;
         for (String line : text.split("\\s+")) {
             String link = line.trim();
             if (!LinkParser.isShareLink(link)) continue;
             try {
                 LinkParser.Parsed parsed = LinkParser.parse(link);
-                if (firstAdded < 0) firstAdded = profiles.size();
+                if (firstAddedLink == null) firstAddedLink = link;
                 profiles.add(new Profile(parsed.name, link, -1));
                 added++;
             } catch (Exception ignored) {
@@ -2253,7 +2441,9 @@ public class MainActivity extends Activity {
         }
         if (added > 0) {
             Store.save(this, profiles);
-            if (firstAdded >= 0) Store.setSelected(this, firstAdded);
+            if (firstAddedLink != null) {
+                Store.setSelectedLink(this, firstAddedLink);
+            }
             toast(faNum(added) + I18n.t(" کانفیگ اضافه و انتخاب شد"));
             if (tab == 4) showTab(4);
         } else {
@@ -2275,32 +2465,86 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+    // ---- ping tests on a snapshot, applied by link (issues 3/13) ----
+
+    /** Immutable copy of a profile taken before a ping loop. */
+    private static final class PingSnap {
+        final String id;   // link + link, stable identity
+        final String link;
+        final String name;
+        PingSnap(Profile p) {
+            this.link = p.link;
+            this.id = p.link + p.link;
+            this.name = p.name;
+        }
+    }
+
+    private List<PingSnap> snapshotProfiles() {
+        List<PingSnap> snap = new ArrayList<>();
+        for (Profile p : profiles) snap.add(new PingSnap(p));
+        return snap;
+    }
+
+    private long measurePing(String link) {
+        try {
+            LinkParser.Parsed parsed = LinkParser.parse(link);
+            long delay = Libv2ray.measureOutboundDelay(
+                    ConfigBuilder.buildDelayConfig(parsed.outbound),
+                    "https://www.gstatic.com/generate_204");
+            return delay > 0 ? delay : -2;
+        } catch (Throwable t) {
+            return -2;
+        }
+    }
+
+    /**
+     * UI thread only: apply a result to the current profile(s) with
+     * this link and update only their row(s). Deleted/edited
+     * profiles (link gone) are skipped; no index is ever trusted.
+     */
+    private boolean applyPingResult(String link, long delay) {
+        boolean found = false;
+        for (Profile p : profiles) {
+            if (link != null && link.equals(p.link)) {
+                p.ping = delay;
+                found = true;
+            }
+        }
+        if (!found) return false;
+        List<TextView> rows = profilePingViews.get(link);
+        if (rows != null) {
+            for (TextView row : rows) row.setText(pingText(delay));
+        }
+        return true;
+    }
+
     private void pingAllProfiles() {
         if (profiles.isEmpty()) {
             toast("پروفایلی نیست");
             return;
         }
+        if (pingRunning) {
+            toast("در حال تست…");
+            return;
+        }
+        pingRunning = true;
         toast("تست پینگ شروع شد…");
+        // Snapshot copy before the loop (issue 3): the background
+        // thread never touches the live list.
+        final List<PingSnap> snap = snapshotProfiles();
         new Thread(() -> {
             App.initCore(this);
-            for (Profile p : profiles) {
-                long delay;
-                try {
-                    LinkParser.Parsed parsed = LinkParser.parse(p.link);
-                    String cfg = ConfigBuilder.buildDelayConfig(parsed.outbound);
-                    delay = Libv2ray.measureOutboundDelay(
-                            cfg, "https://www.gstatic.com/generate_204");
-                    if (delay <= 0) delay = -2;
-                } catch (Throwable t) {
-                    delay = -2;
-                }
-                p.ping = delay;
-                runOnUiThread(() -> {
-                    Store.save(this, profiles);
-                    if (tab == 4) showTab(4);
-                });
+            for (PingSnap sp : snap) {
+                final long delay = measurePing(sp.link);
+                // Only the changed row updates; no showTab rebuild,
+                // so scroll position is preserved (issue 13).
+                runOnUiThread(() -> applyPingResult(sp.link, delay));
             }
-            runOnUiThread(() -> toast("تست پینگ تمام شد"));
+            runOnUiThread(() -> {
+                pingRunning = false;
+                Store.save(this, profiles); // one batched save
+                toast("تست پینگ تمام شد");
+            });
         }, "ping-all").start();
     }
 
@@ -2562,32 +2806,35 @@ public class MainActivity extends Activity {
     private void lowestPing() {
         // Fresh endpoint scan for WARP modes; for Xray pick the best profile.
         if ("xray".equals(engine()) && !profiles.isEmpty()) {
+            if (pingRunning) {
+                toast("در حال تست…");
+                return;
+            }
+            pingRunning = true;
             toast("تست پینگ پروفایل‌ها و انتخاب بهترین…");
+            // Snapshot before the loop; min-ping tracked by link,
+            // never by index (issue 3).
+            final List<PingSnap> snap = snapshotProfiles();
             new Thread(() -> {
                 App.initCore(this);
-                int best = -1;
+                String bestLink = null;
                 long bestPing = Long.MAX_VALUE;
-                for (int i = 0; i < profiles.size(); i++) {
-                    Profile p = profiles.get(i);
-                    try {
-                        LinkParser.Parsed parsed = LinkParser.parse(p.link);
-                        long delay = Libv2ray.measureOutboundDelay(
-                                ConfigBuilder.buildDelayConfig(parsed.outbound),
-                                "https://www.gstatic.com/generate_204");
-                        p.ping = delay > 0 ? delay : -2;
-                        if (delay > 0 && delay < bestPing) {
-                            bestPing = delay;
-                            best = i;
-                        }
-                    } catch (Throwable t) {
-                        p.ping = -2;
+                for (PingSnap sp : snap) {
+                    long delay = measurePing(sp.link);
+                    if (delay > 0 && delay < bestPing) {
+                        bestPing = delay;
+                        bestLink = sp.link;
                     }
+                    final long d = delay;
+                    runOnUiThread(() -> applyPingResult(sp.link, d));
                 }
-                final int chosen = best;
+                final String chosenLink = bestLink;
                 runOnUiThread(() -> {
-                    Store.save(this, profiles);
-                    if (chosen >= 0) {
-                        Store.setSelected(this, chosen);
+                    pingRunning = false;
+                    Store.save(this, profiles); // one batched save
+                    // Skip a best profile deleted/edited meanwhile.
+                    if (chosenLink != null && profileExists(chosenLink)) {
+                        Store.setSelectedLink(this, chosenLink);
                         toast("بهترین پروفایل انتخاب شد؛ در حال اتصال…");
                         startConnect("xray", false, false);
                     } else {
@@ -2615,7 +2862,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_QR && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQ_FIREFOX) {
+            refreshFirefoxPanel();
+        } else if (requestCode == REQ_QR && resultCode == RESULT_OK && data != null) {
             importQr(data.getStringExtra(QrScanActivity.EXTRA_QR_TEXT));
         } else if (requestCode == REQ_VPN && resultCode == RESULT_OK) {
             launchService();
@@ -2633,10 +2882,10 @@ public class MainActivity extends Activity {
         i.putExtra(VpnEngineService.EXTRA_NEW_KEY, pendingNewKey);
         i.putExtra(VpnEngineService.EXTRA_PSIPHON_REGION,
                 prefs().getString("psiphon_region", ""));
-        int sel = Store.selected(this);
-        if (sel >= 0 && sel < profiles.size()) {
-            i.putExtra(VpnEngineService.EXTRA_PROFILE_LINK, profiles.get(sel).link);
-            i.putExtra(VpnEngineService.EXTRA_PROFILE_NAME, profiles.get(sel).name);
+        Profile sel = selectedProfile();
+        if (sel != null) {
+            i.putExtra(VpnEngineService.EXTRA_PROFILE_LINK, sel.link);
+            i.putExtra(VpnEngineService.EXTRA_PROFILE_NAME, sel.name);
         }
         if (android.os.Build.VERSION.SDK_INT >= 26) {
             startForegroundService(i);

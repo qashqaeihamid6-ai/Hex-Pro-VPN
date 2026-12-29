@@ -76,6 +76,18 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     public static volatile String lastLogLine = "";
     public static volatile String firefoxQuota = "";
     public static volatile String firefoxLastError = "";
+    // Strict exit verification (v3.3): running alone no longer means
+    // "protected". exitVerified is true only after an independent
+    // exit probe answered through the tunnel; an unverified tunnel
+    // stays up in a checking/unverified state (statusText says so),
+    // is NOT saved as last-ok, and must not be shown green.
+    // MainActivity should render green only when
+    // running && exitVerified, amber/checking when running &&
+    // !exitVerified (exitChecking while the watchdog re-probes).
+    public static volatile boolean exitVerified = false;
+    public static volatile boolean exitChecking = false;
+    public static volatile long lastVerifiedAt = 0;
+    public static volatile long currentGeneration = 0;
     // Live scan progress for the UI (real values from the core log/stages).
     public static volatile String scanStageLabel = "";
     public static volatile int scanStageIndex = 0;
@@ -124,7 +136,87 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     private volatile String firefoxAccessToken = "";
     private volatile String firefoxSessionToken = "";
     private Thread worker;
+    private Thread watchdogThread;
     private volatile boolean stopRequested = false;
+    // Connect/cancel race (v3.3): every start/stop claims a new
+    // generation under stateLock; workers carry their generation and
+    // stale results/errors/notifications are discarded. Start/stop
+    // state transitions are serialized on stateLock (never held
+    // across long network waits).
+    private final Object stateLock = new Object();
+    private volatile long generation = 0;
+    private String pendingNetKey = "";
+    private boolean pendingSave = false; // saveLastOk only once verified
+    private boolean cutRecorded = false;
+    private boolean tunReplaced = false;
+    // Previous running engine kept alive during a manual Firefox
+    // switch so Mozilla control-plane can ride its SOCKS (issue 12);
+    // restored untouched if Firefox fails before replacing the TUN.
+    private boolean hasPrev = false;
+    private String prevEngineKey = "", prevEngineLabel = "";
+    private String prevConnectedName = "", prevEndpoint = "";
+    private String prevExitIp = "", prevExitLoc = "";
+    private long prevPingMs = -1, prevConnectedSince = 0;
+    private boolean prevExitVerified = false;
+    private long prevLastVerifiedAt = 0;
+
+    /** User cancel, distinct from a connect error: never shown as
+     *  lastError, never persisted as an engine failure. */
+    public static final class CancelledException extends Exception {
+        public CancelledException() { super(I18n.t("اتصال توسط کاربر لغو شد")); }
+    }
+
+    private boolean isCurrent(long gen) {
+        return gen == generation && !stopRequested;
+    }
+
+    private void checkCancelled(long gen) throws CancelledException {
+        if (!isCurrent(gen)) throw new CancelledException();
+    }
+
+    private String unverifiedStatusText() {
+        String base = I18n.t("متصل است؛ خروجی تأیید نشده — در حال بررسی");
+        if (lastVerifiedAt <= 0) return base;
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss",
+                java.util.Locale.US).format(new java.util.Date(lastVerifiedAt));
+        return base + I18n.t(" · آخرین تأیید ") + ts;
+    }
+
+    /** Independent exit probe answered: green + save last-ok now. */
+    private boolean markVerified(long gen) {
+        synchronized (stateLock) {
+            if (gen != generation) return false;
+            exitVerified = true;
+            exitChecking = false;
+            lastVerifiedAt = System.currentTimeMillis();
+            if (pendingSave && engineKey != null && !engineKey.isEmpty()) {
+                Store.saveLastOk(this, pendingNetKey, engineKey, endpoint);
+                pendingSave = false;
+            }
+            return true;
+        }
+    }
+
+    private void markUnverified(long gen) {
+        synchronized (stateLock) {
+            if (gen == generation) exitVerified = false;
+        }
+    }
+
+    /** Is a SOCKS5 listener really answering on this local port? */
+    static boolean socksListening(int port) {
+        try (java.net.Socket sock = new java.net.Socket()) {
+            sock.connect(new java.net.InetSocketAddress("127.0.0.1", port), 400);
+            sock.setSoTimeout(400);
+            sock.getOutputStream().write(new byte[]{5, 1, 0});
+            sock.getOutputStream().flush();
+            int v = sock.getInputStream().read();
+            int m = sock.getInputStream().read();
+            return v == 5 && m == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
 
     public static long uploadBytes() {
         long tx = TrafficStats.getUidTxBytes(Process.myUid());
@@ -139,11 +231,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
-            stopRequested = true;
-            new Thread(() -> {
-                stopAll();
-                stopSelf();
-            }, "vpn-stop").start();
+            requestStop();
             return START_NOT_STICKY;
         }
         if (intent == null) {
@@ -157,42 +245,107 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         final boolean rescan = intent.getBooleanExtra(EXTRA_RESCAN, false);
         final boolean newKey = intent.getBooleanExtra(EXTRA_NEW_KEY, false);
         final String psiphonRegion = str(intent.getStringExtra(EXTRA_PSIPHON_REGION), "");
-        // Guard against a second START racing the connect worker (e.g.
-        // rescan tapped while a connect is already in flight): two
-        // workers would fight over the core process and TUN.
-        if (connecting) {
-            logEvent(I18n.t("درخواست اتصال دوم نادیده گرفته شد؛ اتصال در حال انجام است"));
-            return START_STICKY;
+        final long gen;
+        synchronized (stateLock) {
+            // Guard against a second START racing the connect worker:
+            // two workers would fight over the core process and TUN.
+            // An ignored START does not claim a generation, so it
+            // cannot invalidate the in-flight connect.
+            if (connecting) {
+                logEvent(I18n.t("درخواست اتصال دوم نادیده گرفته شد؛ اتصال در حال انجام است"));
+                return START_STICKY;
+            }
+            gen = ++generation;
+            currentGeneration = gen;
+            stopRequested = false;
+            // Snapshot a running engine for the Firefox-switch path.
+            hasPrev = running;
+            if (hasPrev) {
+                prevEngineKey = engineKey; prevEngineLabel = engineLabel;
+                prevConnectedName = connectedName; prevEndpoint = endpoint;
+                prevExitIp = exitIp; prevExitLoc = exitLoc;
+                prevPingMs = pingMs; prevConnectedSince = connectedSince;
+                prevExitVerified = exitVerified;
+                prevLastVerifiedAt = lastVerifiedAt;
+            }
+            connecting = true;
+            running = false;
+            exitVerified = false;
+            exitChecking = false;
+            lastVerifiedAt = 0;
+            lastError = "";
+            pendingSave = false;
+            cutRecorded = false;
+            tunReplaced = false;
+            scanStageLabel = "";
+            scanStageIndex = 0;
+            scanStageTotal = 0;
+            endpointsSeen = 0;
+            startForegroundNotification(I18n.t("در حال اتصال…"));
+            broadcast();
         }
-        startForegroundNotification(I18n.t("در حال اتصال…"));
-        stopRequested = false;
-        worker = new Thread(() -> connect(engine, link, name, scan, rescan, newKey, psiphonRegion),
+        worker = new Thread(
+                () -> connect(gen, engine, link, name, scan, rescan, newKey,
+                        psiphonRegion),
                 "vpn-connect");
         worker.start();
         return START_STICKY;
+    }
+
+    /** User stop: claim a new generation first so every in-flight
+     *  result becomes stale, interrupt the worker, then stop cores
+     *  serialized against start/stop transitions. */
+    private void requestStop() {
+        final long gen;
+        Thread w, wd;
+        synchronized (stateLock) {
+            gen = ++generation;
+            currentGeneration = gen;
+            stopRequested = true;
+            w = worker;
+            wd = watchdogThread;
+        }
+        if (w != null && w != Thread.currentThread()) w.interrupt();
+        if (wd != null && wd != Thread.currentThread()) wd.interrupt();
+        new Thread(() -> {
+            stopAll(gen);
+            synchronized (stateLock) {
+                // A newer START may have claimed the service meanwhile.
+                if (gen == generation) stopSelf();
+            }
+        }, "vpn-stop").start();
     }
 
     private static String str(String v, String dflt) {
         return v == null || v.isEmpty() ? dflt : v;
     }
 
-    private void connect(String engine, String link, String name,
+    private void connect(long gen, String engine, String link, String name,
                                       String scan, boolean rescan, boolean newKey,
                                       String psiphonRegion) {
-        connecting = true;
-        running = false;
-        lastError = "";
-        scanStageLabel = "";
-        scanStageIndex = 0;
-        scanStageTotal = 0;
-        endpointsSeen = 0;
-        broadcast();
+        // Manual Firefox switch from a running (non-Firefox) engine:
+        // keep the previous cores up until Firefox has verified its
+        // exit, so Mozilla control-plane can ride the previous SOCKS
+        // and a Firefox failure restores the previous connection
+        // instead of dropping it (issue 12). Every other path stops
+        // cores first, as before.
+        boolean keepPrev = hasPrev && "firefox".equals(engine)
+                && !"firefox".equals(prevEngineKey);
         try {
-            stopCoresOnly();
+            checkCancelled(gen);
+            if (!keepPrev) stopCoresOnly(gen);
+            else logEvent(I18n.t("موتور قبلی تا تأیید خروجی فایرفاکس روشن می‌ماند"));
             App.initCore(this);
+            checkCancelled(gen);
             if (newKey) wipeWarpIdentity();
 
             String netKey = Store.networkKey(this);
+            synchronized (stateLock) {
+                if (gen == generation) {
+                    pendingNetKey = netKey;
+                    pendingSave = true; // persisted only after verify
+                }
+            }
             final String rememberedEngine = Store.lastOkEngine(this, netKey);
             final String rememberedEndpoint = Store.lastOkEndpoint(this, netKey);
             List<String> order = new ArrayList<>();
@@ -208,7 +361,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                             + ScanPlan.networkLabelFa(netKey) + "): "
                             + labelOf(remembered) + I18n.t("؛ اول با همان تلاش می‌شود");
                     logEvent(hint);
-                    setStatus(hint);
+                    setStatus(gen, hint);
                 }
             } else {
                 order.add(engine);
@@ -219,19 +372,26 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
 
             Exception failure = null;
             for (String mode : order) {
-                if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
+                checkCancelled(gen);
                 try {
-                    startMode(mode, link, name, scan, rescan, "auto".equals(engine),
-                            psiphonRegion,
+                    startMode(gen, mode, link, name, scan, rescan,
+                            "auto".equals(engine), psiphonRegion,
                             mode.equals(rememberedEngine) ? rememberedEndpoint : "",
-                            netKey);
+                            netKey, keepPrev);
                     failure = null;
                     break;
+                } catch (CancelledException cancelled) {
+                    throw cancelled;
                 } catch (Exception e) {
+                    checkCancelled(gen); // stale failure: discard, not an error
                     Log.w(TAG, "mode " + mode + " failed: " + e.getMessage());
                     logEvent(I18n.t("موتور ") + labelOf(mode) + I18n.t(" ناموفق: ") + e.getMessage());
                     failure = e;
-                    stopCoresOnly();
+                    if (keepPrev && !tunReplaced) {
+                        stopFirefoxProxyOnly();
+                    } else {
+                        stopCoresOnly(gen);
+                    }
                     if (!"auto".equals(engine)) break;
                     // A shared generated-config error fails every chained
                     // engine identically; don't burn minutes retrying.
@@ -239,32 +399,120 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                         logEvent(I18n.t("خطای کانفیگ مشترک؛ تلاش موتورهای بعدی متوقف شد"));
                         break;
                     }
-                    setStatus(I18n.t("حالت ") + labelOf(mode) + I18n.t(" جواب نداد؛ تلاش با موتور بعدی…"));
+                    setStatus(gen, I18n.t("حالت ") + labelOf(mode)
+                            + I18n.t(" جواب نداد؛ تلاش با موتور بعدی…"));
                 }
             }
             if (failure != null) throw failure;
-            Store.saveLastOk(this, netKey, engineKey, endpoint);
+            checkCancelled(gen);
+            synchronized (stateLock) {
+                checkCancelled(gen);
+                baseTx = nz(TrafficStats.getUidTxBytes(Process.myUid()));
+                baseRx = nz(TrafficStats.getUidRxBytes(Process.myUid()));
+                connectedSince = System.currentTimeMillis();
+                running = true;
+                connecting = false;
+                hasPrev = false;
+                if (exitVerified) {
+                    // Only a verified exit is saved as success.
+                    Store.saveLastOk(this, netKey, engineKey, endpoint);
+                    pendingSave = false;
+                    setStatus(I18n.t("محافظت شده"));
+                    startForegroundNotification(engineLabel + " · " + connectedName);
+                } else {
+                    // Tunnel up but exit unverified: not saved, not
+                    // shown protected; watchdog keeps probing and
+                    // promotes (and saves) on first verification.
+                    logEvent(I18n.t("تونل بالا است ولی خروجی تأیید نشده؛ اتصال موفق ذخیره نشد"));
+                    exitChecking = true;
+                    setStatus(unverifiedStatusText());
+                    startForegroundNotification(unverifiedStatusText()
+                            + " · " + engineLabel);
+                }
+                broadcast();
+                watchdogThread = new Thread(() -> exitRefreshLoop(gen),
+                        "exit-refresh");
+                watchdogThread.start();
+            }
+        } catch (CancelledException cancelled) {
+            // User cancel is not a connect error: no lastError, no
+            // failure status. If stale, the stop path owns the state.
+            logEvent(I18n.t("اتصال توسط کاربر لغو شد"));
+            synchronized (stateLock) {
+                if (gen == generation) {
+                    connecting = false;
+                    running = false;
+                    exitVerified = false;
+                    exitChecking = false;
+                    pendingSave = false;
+                    setStatus(I18n.t("قطع است"));
+                    broadcast();
+                    stopForeground(true);
+                    stopSelf();
+                }
+            }
+        } catch (Throwable t) {
+            if (!isCurrent(gen)) return; // stale result: discard silently
+            Log.e(TAG, "connect failed", t);
+            if (keepPrev && hasPrev && !tunReplaced && prevCoresAlive()) {
+                restorePrev(gen, t);
+                return;
+            }
+            stopCoresOnly(gen);
+            synchronized (stateLock) {
+                if (gen != generation) return;
+                running = false;
+                connecting = false;
+                exitVerified = false;
+                exitChecking = false;
+                pendingSave = false;
+                hasPrev = false;
+                connectedSince = 0;
+                lastError = t.getMessage() == null ? t.toString() : t.getMessage();
+                setStatus(I18n.t("اتصال ناموفق"));
+                broadcast();
+                stopForeground(true);
+                stopSelf();
+            }
+        }
+    }
 
-            baseTx = nz(TrafficStats.getUidTxBytes(Process.myUid()));
-            baseRx = nz(TrafficStats.getUidRxBytes(Process.myUid()));
-            connectedSince = System.currentTimeMillis();
+    private boolean prevCoresAlive() {
+        return controller != null || tunInterface != null || aetherAlive();
+    }
+
+    /** Firefox switch failed before replacing the TUN: the previous
+     *  engine never stopped, so restore its state honestly. */
+    private void restorePrev(long gen, Throwable failure) {
+        synchronized (stateLock) {
+            if (gen != generation) return;
+            stopFirefoxProxyOnly();
+            engineKey = prevEngineKey;
+            engineLabel = prevEngineLabel;
+            connectedName = prevConnectedName;
+            endpoint = prevEndpoint;
+            exitIp = prevExitIp;
+            exitLoc = prevExitLoc;
+            pingMs = prevPingMs;
+            connectedSince = prevConnectedSince;
+            exitVerified = prevExitVerified;
+            lastVerifiedAt = prevLastVerifiedAt;
+            exitChecking = !exitVerified;
+            pendingSave = false;
+            hasPrev = false;
             running = true;
             connecting = false;
-            setStatus(I18n.t("محافظت شده"));
+            lastError = "";
+            logEvent(I18n.t("فایرفاکس وصل نشد؛ اتصال قبلی برقرار ماند: ")
+                    + (failure.getMessage() == null
+                            ? failure.toString() : failure.getMessage()));
+            setStatus(exitVerified ? I18n.t("محافظت شده")
+                    : unverifiedStatusText());
             startForegroundNotification(engineLabel + " · " + connectedName);
             broadcast();
-            new Thread(this::exitRefreshLoop, "exit-refresh").start();
-        } catch (Throwable t) {
-            Log.e(TAG, "connect failed", t);
-            stopCoresOnly();
-            running = false;
-            connecting = false;
-            connectedSince = 0;
-            lastError = t.getMessage() == null ? t.toString() : t.getMessage();
-            setStatus(I18n.t("اتصال ناموفق"));
-            broadcast();
-            stopForeground(true);
-            stopSelf();
+            watchdogThread = new Thread(() -> exitRefreshLoop(gen),
+                    "exit-refresh");
+            watchdogThread.start();
         }
     }
 
@@ -286,33 +534,44 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         }
     }
 
-    private void startMode(String mode, String link, String name,
+    private void startMode(long gen, String mode, String link, String name,
                            String scan, boolean rescan, boolean strict,
                            String psiphonRegion, String rememberedEndpoint,
-                           String netKey)
+                           String netKey, boolean keepPrev)
             throws Exception {
+        checkCancelled(gen);
         engineKey = mode;
         endpoint = "";
         exitIp = "";
         exitLoc = "";
         pingMs = -1;
+        exitVerified = false;
+        exitChecking = false;
         if ("xray".equals(mode)) {
             if (link.isEmpty()) throw new Exception(I18n.t("اول یک کانفیگ Xray اضافه کن"));
-            setStatus(I18n.t("در حال اتصال با Xray…"));
+            setStatus(gen, I18n.t("در حال اتصال با Xray…"));
             LinkParser.Parsed parsed = LinkParser.parse(link);
             String config = ConfigBuilder.buildVpnConfig(parsed.outbound);
-            startTun(config, name.isEmpty() ? parsed.name : name);
+            endpoint = parsed.address + ":" + parsed.port;
+            startTun(gen, config, name.isEmpty() ? parsed.name : name);
             engineLabel = "Xray · " + parsed.protocol.toUpperCase();
             connectedName = name.isEmpty() ? parsed.name : name;
-            endpoint = parsed.address + ":" + parsed.port;
-            if (!verifyExit(ConfigBuilder.SOCKS_PORT, 20000) && strict) {
-                throw new Exception(I18n.t("خروجی Xray پاسخ نداد"));
+            // Strict verify, manual and auto alike: auto moves to the
+            // next engine; manual keeps the tunnel up but unverified
+            // (not saved, not shown protected) until the watchdog's
+            // exit probe answers.
+            if (!verifyExit(gen, ConfigBuilder.SOCKS_PORT, 20000)) {
+                if (strict) {
+                    throw new Exception(I18n.t("خروجی Xray پاسخ نداد"));
+                }
+                markUnverified(gen);
+                logEvent(I18n.t("خروجی Xray تأیید نشد؛ تونل بالا است ولی محافظت‌شده حساب نمی‌شود"));
             }
             return;
         }
 
         if ("firefox".equals(mode)) {
-            startFirefox(netKey);
+            startFirefox(gen, netKey, keepPrev);
             return;
         }
 
@@ -369,7 +628,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         // Provision the WARP key first, on its own, so a blocked registration
         // API is reported as exactly that instead of a generic scan failure.
         // Psiphon-only needs no key at all.
-        if (ScanPlan.needsIdentity(mode)) ensureIdentity(mode);
+        if (ScanPlan.needsIdentity(mode)) ensureIdentity(gen, mode);
         List<ScanPlan.Stage> stages = new ArrayList<>(
                 ScanPlan.stages(mode, scan, rescan, strict));
         // v2.8: dial the remembered clean gateway directly first
@@ -395,7 +654,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                         .getString("sni_ok_" + netKey, "");
                 String[] names = rememberedSni.isEmpty() ? SniProbe.SNI_LIST
                         : prepend(rememberedSni, SniProbe.SNI_LIST);
-                setStatus(I18n.t("بررسی سریع SNIها…"));
+                setStatus(gen, I18n.t("بررسی سریع SNIها…"));
                 String winner = SniProbe.probe(SniProbe.GATEWAY, names, 4000, 1500);
                 if (winner != null && !winner.isEmpty()) {
                     logEvent(I18n.t("SNI برنده: ") + winner);
@@ -414,12 +673,13 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 Log.w(TAG, "sni probe", e);
             }
         }
-        Exception stageFailure = runStages(mode, modeFlags, stages, psiphonRegion,
+        checkCancelled(gen);
+        Exception stageFailure = runStages(gen, mode, modeFlags, stages, psiphonRegion,
                 aetherSocks, aetherHttp, probeHttpPort, socksPort,
                 ScanPlan.usesPsiphonRegion(mode)
                         && psiphonRegion != null && !psiphonRegion.isEmpty()
                         ? ScanPlan.regionFirstPassCapMs(mode, strict) : 0);
-        if (stageFailure != null && !stopRequested
+        if (stageFailure != null && isCurrent(gen)
                 && ScanPlan.usesPsiphonRegion(mode)
                 && psiphonRegion != null && !psiphonRegion.isEmpty()) {
             // Chosen Psiphon country (US/CA/FR/SE/CH have fewer
@@ -428,8 +688,8 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             String note = I18n.t("کشور انتخابی سایفون (") + ScanPlan.regionLabelFa(psiphonRegion)
                     + I18n.t(") در دسترس نبود؛ تلاش دوباره با کشور خودکار…");
             logEvent(note);
-            setStatus(note);
-            stageFailure = runStages(mode, modeFlags, stages, "",
+            setStatus(gen, note);
+            stageFailure = runStages(gen, mode, modeFlags, stages, "",
                     aetherSocks, aetherHttp, probeHttpPort, socksPort, 0);
             if (stageFailure == null) {
                 logEvent(I18n.t("با کشور خودکار سایفون وصل شد"));
@@ -439,8 +699,9 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             throw new Exception(ScanPlan.explainFailure(labelOf(mode), logTail)
                     + "\n(" + stageFailure.getMessage() + ")");
         }
+        checkCancelled(gen);
         String config = ConfigBuilder.buildSocksChainConfig(socksPort);
-        startTun(config, labelOf(mode));
+        startTun(gen, config, labelOf(mode));
         engineLabel = labelOf(mode);
         connectedName = NetUtil.countryFa(exitLoc)
                 + (endpoint.isEmpty() ? "" : " · " + endpoint);
@@ -455,25 +716,39 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     }
 
     /** Firefox engine: auth -> Guardian pass -> server probe -> SOCKS5 -> TUN.
-     *  v3.2: every stage logged + stage-tagged error persisted for panel/diag. */
-    private void startFirefox(String netKey) throws Exception {
+     *  v3.2: every stage logged + stage-tagged error persisted for panel/diag.
+     *  v3.3: Store country/last-error APIs, grouped probing with honest
+     *  counts, previous-engine control-plane only when it really is
+     *  still running (keepPrev), CONNECT attempt chain in the error. */
+    private void startFirefox(long gen, String netKey, boolean keepPrev)
+            throws Exception {
         try {
-            startFirefoxInner(netKey);
+            startFirefoxInner(gen, netKey, keepPrev);
             firefoxLastError = "";
-            getSharedPreferences("hamid_xray", MODE_PRIVATE).edit()
-                    .remove("firefox_last_error").apply();
+            Store.clearFirefoxLastError(this);
+        } catch (CancelledException cancelled) {
+            throw cancelled; // user cancel is not a Firefox failure
         } catch (Exception e) {
+            checkCancelled(gen);
             firefoxLastError = e.getMessage() == null ? e.toString() : e.getMessage();
-            getSharedPreferences("hamid_xray", MODE_PRIVATE).edit()
-                    .putString("firefox_last_error", firefoxLastError).apply();
+            Store.setFirefoxLastError(this, firefoxLastError);
             logEvent(I18n.t("فایرفاکس ناموفق: ") + firefoxLastError);
             throw e;
         }
     }
 
-    private void startFirefoxInner(String netKey) throws Exception {
-        // Control-plane may ride a still-listening local SOCKS (other engine).
-        FirefoxAuth.controlSocksPort = ConfigBuilder.SOCKS_PORT;
+    private void startFirefoxInner(long gen, String netKey, boolean keepPrev)
+            throws Exception {
+        // Control-plane may ride the previous engine's local SOCKS —
+        // but only when that engine was deliberately kept running
+        // (keepPrev) AND its SOCKS really answers. In every other
+        // path cores were stopped first, so claiming a previous-engine
+        // fallback would be false; go direct and say so in the log.
+        boolean prevSocks = keepPrev && socksListening(ConfigBuilder.SOCKS_PORT);
+        FirefoxAuth.controlSocksPort = prevSocks ? ConfigBuilder.SOCKS_PORT : 0;
+        logEvent("[firefox:control] " + (prevSocks
+                ? I18n.t("مسیر کنترل موزیلا از موتور قبلی (SOCKS محلی) می‌گذرد")
+                : I18n.t("مسیر کنترل موزیلا مستقیم است؛ موتور قبلی روشن نیست")));
         firefoxSessionToken = Store.firefoxSession(this);
         logEvent("[firefox:login] " + (FirefoxAuth.isSessionToken(firefoxSessionToken)
                 ? I18n.t("نشست موزیلا موجود است") : I18n.t("نشست موزیلا نیست")));
@@ -481,44 +756,60 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             throw new FirefoxAuth.StageException("login", 0,
                     I18n.t("اول از صفحه‌ی موتورها با حساب موزیلا وارد شو"));
         }
-        setStatus(I18n.t("در حال ورود به فایرفاکس…"));
+        checkCancelled(gen);
+        setStatus(gen, I18n.t("در حال ورود به فایرفاکس…"));
         firefoxAccessToken = FirefoxAuth.mintAccessToken(firefoxSessionToken);
         logEvent("[firefox:token] OK");
+        checkCancelled(gen);
         firefoxPass = FirefoxAuth.fetchPass(firefoxAccessToken);
         firefoxQuota = FirefoxAuth.quotaText(firefoxPass);
         logEvent("[firefox:guardian] OK · " + I18n.t("سهمیه: ") + firefoxQuota);
-        setStatus(I18n.t("گرفتن لیست سرورهای فایرفاکس…"));
+        checkCancelled(gen);
+        setStatus(gen, I18n.t("گرفتن لیست سرورهای فایرفاکس…"));
         java.util.List<FirefoxServers.Server> all = FirefoxServers.fetch();
-        String country = getSharedPreferences("hamid_xray", MODE_PRIVATE)
-                .getString("firefox_country", "");
+        String country = Store.firefoxCountry(this);
         String remembered = getSharedPreferences("hamid_xray", MODE_PRIVATE)
                 .getString("firefox_server_" + netKey, "");
         java.util.List<FirefoxServers.Server> cands =
                 FirefoxServers.candidates(all, country, remembered);
+        boolean countryMissing = !country.isEmpty()
+                && !cands.isEmpty() && !country.equalsIgnoreCase(cands.get(0).country)
+                && all.stream().noneMatch(srv -> country.equalsIgnoreCase(srv.country));
         logEvent("[firefox:servers] " + all.size() + " total, " + cands.size()
-                + " candidates" + (country.isEmpty() ? "" : " country=" + country));
-        setStatus(I18n.t("بررسی سرورهای فایرفاکس…"));
-        java.util.List<FirefoxServers.Server> ranked =
-                FirefoxServers.rank(cands, 12, 4000);
-        int probedOk = 0;
-        for (FirefoxServers.Server srv : ranked) if (srv.probeMs >= 0) probedOk++;
-        logEvent("[firefox:probe] " + probedOk + "/" + Math.min(12, cands.size())
-                + " reachable"
-                + (ranked.isEmpty() ? "" : " best=" + ranked.get(0).key()
-                   + " " + ranked.get(0).probeMs + "ms"));
-        if (probedOk == 0) throw new FirefoxAuth.StageException("probe", 0,
-                I18n.t("هیچ سرور فایرفاکسی روی این شبکه پاسخ نداد؛ شبکه را عوض کن"));
+                + " candidates" + (country.isEmpty() ? "" : " country=" + country)
+                + (countryMissing
+                        ? " " + I18n.t("(کشور انتخابی سروری ندارد؛ همه‌ی کشورها بررسی می‌شوند)")
+                        : ""));
+        checkCancelled(gen);
+        setStatus(gen, I18n.t("بررسی سرورهای فایرفاکس…"));
+        // Probe in groups of 12, continuing to the next group while
+        // fewer than 6 answer, within a 25 s budget (issue 9).
+        FirefoxServers.RankResult rr =
+                FirefoxServers.rankGrouped(cands, 12, 4000, 25000, 6);
+        java.util.List<FirefoxServers.Server> ranked = rr.ranked;
+        logEvent("[firefox:probe] " + rr.reachable + "/" + rr.probed
+                + " reachable (probed " + rr.probed + "/" + rr.total
+                + " in " + rr.groups + " group(s))"
+                + (ranked.isEmpty() || ranked.get(0).probeMs < 0 ? ""
+                   : " best=" + ranked.get(0).key()
+                     + " " + ranked.get(0).probeMs + "ms"));
+        if (rr.reachable == 0) throw new FirefoxAuth.StageException("probe", 0,
+                I18n.t("هیچ سرور فایرفاکسی روی این شبکه پاسخ نداد؛ شبکه را عوض کن")
+                + " (" + rr.reachable + "/" + rr.probed
+                + I18n.t(" از ") + rr.total + ")");
         Exception failure = null;
         int attempts = 0;
         for (FirefoxServers.Server srv : ranked) {
             if (srv.probeMs < 0 || attempts >= 6) break;
             attempts++;
-            if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
+            checkCancelled(gen);
+            boolean tunAttempted = false;
             try {
                 logEvent("[firefox:connect] try " + srv.key() + " (" + srv.country
                         + ", probe " + srv.probeMs + "ms)");
                 firefoxProxy = new FirefoxProxy(srv, new FirefoxProxy.PassProvider() {
                     public String passToken() throws Exception {
+                        checkCancelled(gen);
                         long now = System.currentTimeMillis() / 1000;
                         if (firefoxPass == null || firefoxPass.expiresAtSec - now < 120) {
                             firefoxAccessToken =
@@ -530,12 +821,14 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                         return firefoxPass.token;
                     }
                     public void passRefused(String token) {
+                        if (!isCurrent(gen)) return;
                         logEvent("[firefox:connect] pass refused (401), refreshing");
                         if (firefoxPass != null) firefoxPass.expiresAtSec = 0;
                     }
                 });
                 int socks = firefoxProxy.start();
                 NetUtil.Trace t = NetUtil.probeTunnel("firefox", 0, socks, 12000);
+                checkCancelled(gen);
                 if (t == null) throw new FirefoxAuth.StageException("exit", 0,
                         srv.hostname + " · " + firefoxProxy.lastConnect);
                 logEvent("[firefox:exit] OK " + t.ip + " " + t.loc
@@ -543,24 +836,44 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 if (!t.ip.isEmpty()) { exitIp = t.ip; exitLoc = t.loc; }
                 pingMs = t.pingMs;
                 endpoint = srv.key();
+                if (keepPrev && !tunReplaced) {
+                    // Exit verified: only now stop the previous
+                    // engine's TUN/core (keeping the new Firefox
+                    // proxy) and take over the TUN.
+                    synchronized (stateLock) {
+                        checkCancelled(gen);
+                        stopCoresOnlyLocked(true);
+                        tunReplaced = true;
+                    }
+                }
                 String config = ConfigBuilder.buildSocksChainConfig(socks);
-                startTun(config, labelOf("firefox"));
+                tunAttempted = true;
+                startTun(gen, config, labelOf("firefox"));
                 engineLabel = labelOf("firefox");
                 connectedName = NetUtil.countryFa(exitLoc.isEmpty()
                         ? srv.country : exitLoc) + " · " + srv.hostname;
+                markVerified(gen);
+                // Pass refresh can now ride our own SOCKS chain.
+                FirefoxAuth.controlSocksPort = ConfigBuilder.SOCKS_PORT;
                 getSharedPreferences("hamid_xray", MODE_PRIVATE).edit()
                         .putString("firefox_server_" + netKey, srv.key()).apply();
                 logEvent(I18n.t("فایرفاکس وصل شد: ") + srv.hostname
                         + " (" + srv.country + ")");
                 return;
+            } catch (CancelledException cancelled) {
+                stopFirefoxProxyOnly();
+                throw cancelled;
             } catch (Exception e) {
+                checkCancelled(gen);
                 failure = e;
                 logEvent("[firefox:connect] " + srv.hostname + " failed: "
                         + e.getMessage()
                         + (firefoxProxy == null || firefoxProxy.lastConnect.isEmpty()
                            ? "" : " · " + firefoxProxy.lastConnect));
-                if (firefoxProxy != null) { firefoxProxy.stop(); firefoxProxy = null; }
-                stopCoresOnly();
+                stopFirefoxProxyOnly();
+                // Only clean a partial TUN we started; never stop the
+                // previous engine's cores before replacement.
+                if (tunAttempted) stopTunOnly(gen);
             }
         }
         throw failure != null ? failure
@@ -569,7 +882,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     }
 
     /** Run one engine's stages; returns null on success, else failure. */
-    private Exception runStages(String mode, List<String> modeFlags,
+    private Exception runStages(long gen, String mode, List<String> modeFlags,
                                 List<ScanPlan.Stage> stages, String region,
                                 int aetherSocks, int aetherHttp,
                                 int probeHttpPort, int socksPort,
@@ -577,13 +890,13 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         scanStageTotal = stages.size();
         Exception stageFailure = null;
         for (int i = 0; i < stages.size(); i++) {
-            if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
+            checkCancelled(gen);
             ScanPlan.Stage stage = stages.get(i);
             scanStageIndex = i + 1;
             scanStageLabel = stage.labelFa;
             scanStartedAt = System.currentTimeMillis();
             endpointsSeen = 0;
-            setStatus(I18n.t("مرحله‌ی ") + (i + 1) + I18n.t(" از ") + stages.size() + " — "
+            setStatus(gen, I18n.t("مرحله‌ی ") + (i + 1) + I18n.t(" از ") + stages.size() + " — "
                     + stage.labelFa);
             logEvent(labelOf(mode) + I18n.t(" — مرحله‌ی ") + (i + 1) + "/" + stages.size()
                     + ": " + stage.labelFa
@@ -593,18 +906,21 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             long timeout = timeoutCapMs > 0
                     ? Math.min(stage.timeoutMs, timeoutCapMs) : stage.timeoutMs;
             try {
-                startAether(mode, modeFlags, stage.extraArgs, region,
+                startAether(gen, mode, modeFlags, stage.extraArgs, region,
                         aetherSocks, aetherHttp);
-                waitForTunnel(mode, probeHttpPort, socksPort, timeout);
+                waitForTunnel(gen, mode, probeHttpPort, socksPort, timeout);
                 return null;
+            } catch (CancelledException cancelled) {
+                stopAetherOnly();
+                throw cancelled;
             } catch (Exception e) {
                 stageFailure = e;
                 Log.w(TAG, "stage " + (i + 1) + " of " + mode + " failed: "
                         + e.getMessage());
                 stopAetherOnly();
-                if (stopRequested) throw e;
+                checkCancelled(gen);
                 if (i + 1 < stages.size()) {
-                    setStatus(I18n.t("این مرحله جواب نداد؛ تلاش با روش بعدی…"));
+                    setStatus(gen, I18n.t("این مرحله جواب نداد؛ تلاش با روش بعدی…"));
                 }
             }
         }
@@ -612,13 +928,13 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     }
 
     /** Wait until the Aether tunnel really carries traffic. */
-    private void waitForTunnel(String mode, int httpPort, int socksPort,
+    private void waitForTunnel(long gen, String mode, int httpPort, int socksPort,
                                long timeoutMs) throws Exception {
         long deadline = System.currentTimeMillis() + timeoutMs;
         long validatedAt = 0;
         boolean probedAfterValidation = false;
         while (System.currentTimeMillis() < deadline) {
-            if (stopRequested) throw new Exception(I18n.t("اتصال لغو شد"));
+            checkCancelled(gen);
             if (!aetherAlive()) {
                 throw new Exception(I18n.t("هسته‌ی Aether متوقف شد (کد خروج ")
                         + coreExitCode + "): " + lastLogLine);
@@ -647,6 +963,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                     pingMs = t.pingMs;
                     logEvent(I18n.t("خروجی تأیید شد (") + t.verification + ")"
                             + (t.ip.isEmpty() ? "" : " IP=" + t.ip + " " + t.loc));
+                    markVerified(gen);
                     return;
                 }
                 if (t != null) {
@@ -656,8 +973,13 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 }
                 if (validatedAt > 0 && probedAfterValidation
                         && System.currentTimeMillis() - validatedAt > 6000) {
-                    logEvent(I18n.t("بررسی مستقل خروجی پاسخ نداد؛ تأیید خود هسته پذیرفته شد"));
+                    // Core validated end-to-end but the independent
+                    // exit probe stayed silent: tunnel stays up
+                    // UNVERIFIED (not saved, not shown protected);
+                    // the watchdog keeps probing and promotes it.
+                    logEvent(I18n.t("بررسی مستقل خروجی پاسخ نداد؛ خروجی تأییدنشده می‌ماند"));
                     pingMs = -1;
+                    markUnverified(gen);
                     return;
                 }
             }
@@ -683,17 +1005,18 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
      * identity from a previous version/run already exists, so the user's
      * saved key is preserved.
      */
-    private void ensureIdentity(String mode) {
+    private void ensureIdentity(long gen, String mode) throws Exception {
         File identity = new File(aetherDir(), ScanPlan.identityFile(mode));
         if (identity.exists() && identity.length() > 0) return;
         scanStageLabel = I18n.t("ساخت کلید و ثبت دستگاه WARP");
-        setStatus(I18n.t("ساخت کلید و ثبت دستگاه WARP…"));
+        setStatus(gen, I18n.t("ساخت کلید و ثبت دستگاه WARP…"));
         // Attempt 1: normal registration with fragmentation.
         // Attempt 2: bypass possibly-poisoned DNS for the registration API
         //   by dialling a known Cloudflare API address directly while
         //   keeping the real SNI/Host (core --api-address/--api-sni).
         // warp-psiphon: registration itself goes out through Psiphon.
         for (int attempt = 1; attempt <= 2; attempt++) {
+            checkCancelled(gen);
             try {
                 List<String> cmd = aetherCommand();
                 cmd.add("--register");
@@ -731,11 +1054,12 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 pb.environment().put("HOME", aetherDir().getAbsolutePath());
                 pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
                 java.lang.Process proc = pb.start();
-                Thread pump = new Thread(() -> pumpLog(proc), "aether-register-log");
+                Thread pump = new Thread(() -> pumpLog(proc, gen, false), "aether-register-log");
                 pump.start();
-                boolean done = proc.waitFor("warp-psiphon".equals(mode) ? 240 : 90, TimeUnit.SECONDS);
+                boolean done = Compat.waitFor(proc,
+                        "warp-psiphon".equals(mode) ? 240 : 90, TimeUnit.SECONDS);
                 if (!done) {
-                    proc.destroyForcibly();
+                    proc.destroy(); // destroyForcibly is API 26
                     Log.w(TAG, "identity registration timed out, attempt " + attempt);
                 } else if (proc.exitValue() == 0
                         || (identity.exists() && identity.length() > 0)) {
@@ -749,7 +1073,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             } catch (Exception e) {
                 Log.w(TAG, "identity registration error: " + e.getMessage());
             }
-            if (stopRequested) return;
+            checkCancelled(gen);
         }
         // Not fatal here: the tunnel stages retry provisioning inside the
         // core and their failure message explains the registration problem.
@@ -771,36 +1095,58 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     }
 
     /** Read exit IP/country/ping through the local SOCKS inbound. */
-    private boolean verifyExit(int socksPort, int waitMs) {
+    private boolean verifyExit(long gen, int socksPort, int waitMs)
+            throws CancelledException {
         long deadline = System.currentTimeMillis() + waitMs;
-        while (System.currentTimeMillis() < deadline && !stopRequested) {
+        while (System.currentTimeMillis() < deadline) {
+            checkCancelled(gen);
             try {
                 NetUtil.Trace t = NetUtil.probeTunnel("xray", 0, socksPort, 7000);
                 if (t != null && !"warp-off".equals(t.verification)) {
                     if (!t.ip.isEmpty()) { exitIp = t.ip; exitLoc = t.loc; }
                     pingMs = t.pingMs;
+                    markVerified(gen);
                     return true;
                 }
                 Thread.sleep(2000);
+            } catch (InterruptedException e) {
+                throw new CancelledException();
             } catch (Exception e) {
                 try {
                     Thread.sleep(2000);
-                } catch (InterruptedException ignored) {
+                } catch (InterruptedException ie) {
+                    throw new CancelledException();
                 }
             }
         }
-        // Tunnel is up but the exit check did not answer; keep it, UI shows —.
+        // Tunnel is up but the exit check did not answer: caller
+        // keeps it unverified (manual) or moves on (auto).
         Log.w(TAG, "exit verify did not answer");
+        checkCancelled(gen);
         return false;
     }
 
-    private void exitRefreshLoop() {
+    /**
+     * Watchdog: refresh exit IP/country, and keep verification
+     * honest. Repeated exit-check failures move the tunnel to
+     * checking/unverified (status + notification, last verified
+     * time shown) instead of stale green; only a confirmed outage
+     * (local SOCKS dead, core dead, or warp=off leak) records a
+     * cut-short against engine ranking — a silent trace endpoint
+     * alone never demotes an engine.
+     */
+    private void exitRefreshLoop(long gen) {
         int failures = 0;
-        // v2.8: refresh exit IP/country immediately in background
-        // (TUN is already up; UAC does the same), then every 30 s.
-        while (running && !stopRequested) {
+        while (gen == generation && running && !stopRequested) {
+            boolean warpOff = false;
             try {
                 NetUtil.Trace t = NetUtil.trace(ConfigBuilder.SOCKS_PORT, 8000);
+                if (gen != generation || !running) return;
+                if (!NetUtil.traceAccepted(engineKey, t)) {
+                    warpOff = true;
+                    throw new Exception("warp-off");
+                }
+                boolean wasVerified = exitVerified;
                 exitIp = t.ip;
                 exitLoc = t.loc;
                 pingMs = t.pingMs;
@@ -808,25 +1154,66 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                     connectedName = NetUtil.countryFa(exitLoc)
                             + (endpoint.isEmpty() ? "" : " · " + endpoint);
                 }
-                broadcast();
                 failures = 0;
-            } catch (Exception ignored) {
-                failures++;
-                long age = System.currentTimeMillis() - connectedSince;
-                if (failures >= 2 && age < 60000) {
-                    // v3.1 arman cut-short: tunnel up then killed by
-                    // filter; record so auto demotes this engine.
-                    logEvent(I18n.t("تونل زود قطع شد (احتمال فیلتر SNI)؛ ثبت شد"));
-                    String net = Store.networkKey(this);
-                    android.content.SharedPreferences prefs =
-                            getSharedPreferences("hamid_xray", MODE_PRIVATE);
-                    int cuts = prefs.getInt("cut_" + net + "_" + engineKey, 0) + 1;
-                    prefs.edit().putInt("cut_" + net + "_" + engineKey, cuts).apply();
-                    failures = 0;
+                markVerified(gen); // promotes + saves last-ok if pending
+                if (!wasVerified) {
+                    logEvent(I18n.t("خروجی تأیید شد؛ اتصال محافظت‌شده است"));
+                    synchronized (stateLock) {
+                        if (gen == generation && running) {
+                            setStatus(I18n.t("محافظت شده"));
+                            startForegroundNotification(
+                                    engineLabel + " · " + connectedName);
+                        }
+                    }
                 }
+                broadcast();
+            } catch (Exception ignored) {
+                if (gen != generation || !running) return;
+                failures++;
+                exitChecking = true;
+                if (failures >= 2) {
+                    boolean wasVerified = exitVerified;
+                    exitVerified = false;
+                    synchronized (stateLock) {
+                        if (gen == generation && running) {
+                            setStatus(unverifiedStatusText());
+                            startForegroundNotification(unverifiedStatusText()
+                                    + " · " + engineLabel);
+                        }
+                    }
+                    if (wasVerified || failures == 2) {
+                        logEvent(I18n.t("بررسی خروجی پاسخ نمی‌دهد؛ وضعیت تأییدنشده شد")
+                                + (lastVerifiedAt > 0
+                                        ? I18n.t(" · آخرین تأیید ")
+                                          + new java.text.SimpleDateFormat(
+                                                "HH:mm:ss", java.util.Locale.US)
+                                                .format(new java.util.Date(
+                                                        lastVerifiedAt))
+                                        : ""));
+                    }
+                    boolean confirmed = warpOff
+                            || !socksListening(ConfigBuilder.SOCKS_PORT)
+                            || (aetherProcess != null && !aetherAlive());
+                    long age = System.currentTimeMillis() - connectedSince;
+                    if (confirmed && age < 60000 && !cutRecorded) {
+                        // Tunnel up then killed by filter, confirmed
+                        // by a dead core/SOCKS or a leak: record once
+                        // so auto demotes this engine on this network.
+                        cutRecorded = true;
+                        logEvent(I18n.t("تونل زود قطع شد (احتمال فیلتر SNI)؛ ثبت شد"));
+                        String net = Store.networkKey(this);
+                        android.content.SharedPreferences prefs =
+                                getSharedPreferences("hamid_xray", MODE_PRIVATE);
+                        int cuts = prefs.getInt(
+                                "cut_" + net + "_" + engineKey, 0) + 1;
+                        prefs.edit().putInt(
+                                "cut_" + net + "_" + engineKey, cuts).apply();
+                    }
+                }
+                broadcast();
             }
             try {
-                Thread.sleep(30000);
+                Thread.sleep(failures > 0 ? 10000 : 30000);
             } catch (InterruptedException e) {
                 return;
             }
@@ -865,9 +1252,10 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         }
     }
 
-    private void startAether(String mode, List<String> modeFlags,
+    private void startAether(long gen, String mode, List<String> modeFlags,
                              List<String> stageArgs, String psiphonRegion,
                              int socksPort, int httpPort) throws Exception {
+        checkCancelled(gen);
         coreValidated = false;
         innerValidated = false;
         socksReady = false;
@@ -911,7 +1299,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             }
         }
         cmd.addAll(stageArgs);
-        logEvent(I18n.t("اجرای هسته: ") + String.join(" ", cmd.subList(1, cmd.size())));
+        logEvent(I18n.t("اجرای هسته: ") + Compat.join(" ", cmd.subList(1, cmd.size())));
         cmd.add("--stats");
         cmd.add("--stats-secs");
         cmd.add("30");
@@ -920,31 +1308,39 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         pb.redirectErrorStream(true);
         pb.environment().put("HOME", aetherDir().getAbsolutePath());
         pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
-        aetherProcess = pb.start();
+        synchronized (stateLock) {
+            // Serialized with stop: a cancelled generation must never
+            // resurrect a core after stopAll ran.
+            checkCancelled(gen);
+            aetherProcess = pb.start();
+        }
         final java.lang.Process proc = aetherProcess;
-        new Thread(() -> pumpLog(proc), "aether-log").start();
+        new Thread(() -> pumpLog(proc, gen, true), "aether-log").start();
         Log.i(TAG, "aether started: " + cmd);
     }
 
-    private synchronized void stopAetherOnly() {
-        if (aetherProcess != null) {
-            try {
-                aetherProcess.destroy();
-                if (!aetherProcess.waitFor(3, TimeUnit.SECONDS)) {
-                    aetherProcess.destroyForcibly();
-                    aetherProcess.waitFor(2, TimeUnit.SECONDS);
+    private void stopAetherOnly() {
+        synchronized (stateLock) {
+            if (aetherProcess != null) {
+                try {
+                    aetherProcess.destroy();
+                    if (!Compat.waitFor(aetherProcess, 3, TimeUnit.SECONDS)) {
+                        aetherProcess.destroy(); // destroyForcibly is API 26
+                        Compat.waitFor(aetherProcess, 2, TimeUnit.SECONDS);
+                    }
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
+                aetherProcess = null;
             }
-            aetherProcess = null;
         }
     }
 
-    private void pumpLog(java.lang.Process proc) {
+    private void pumpLog(java.lang.Process proc, long gen, boolean trackState) {
         try (BufferedReader r = new BufferedReader(new InputStreamReader(
                 proc.getInputStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = r.readLine()) != null) {
+                if (gen != generation) continue; // stale core: discard
                 lastLogLine = ScanPlan.maskLog(line);
                 logEvent(line);
                 Log.i(TAG, "aether: " + line);
@@ -955,6 +1351,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                     for (String l : logLines) sb.append(l).append('\n');
                     logTail = sb.toString();
                 }
+                if (!trackState) continue; // registration log: no state
                 String lower = line.toLowerCase();
                 if (lower.contains("tunnel validated (end-to-end")
                         || lower.contains("psiphon is ready")) coreValidated = true;
@@ -978,10 +1375,10 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 } else if (lower.contains("candidate ok")) {
                     endpointsSeen++;
                 }
-                if (connecting) {
+                if (connecting && gen == generation) {
                     String progress = ScanPlan.progressFa(line);
                     if (progress != null) {
-                        setStatus(progress + (scanStageTotal > 0
+                        setStatus(gen, progress + (scanStageTotal > 0
                                 ? I18n.t(" (مرحله‌ی ") + scanStageIndex + I18n.t(" از ")
                                 + scanStageTotal + ")" : ""));
                     } else {
@@ -992,8 +1389,11 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         } catch (Exception ignored) {
         }
         try {
-            coreExitCode = proc.exitValue();
-            logEvent(I18n.t("هسته‌ی Aether با کد ") + coreExitCode + I18n.t(" متوقف شد"));
+            int code = proc.exitValue();
+            if (trackState && gen == generation) {
+                coreExitCode = code;
+                logEvent(I18n.t("هسته‌ی Aether با کد ") + code + I18n.t(" متوقف شد"));
+            }
         } catch (Exception ignored) {
         }
     }
@@ -1008,34 +1408,76 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         }
     }
 
-    private void startTun(String config, String sessionName) throws Exception {
-        Builder builder = new Builder();
-        builder.setSession(sessionName.isEmpty() ? "Hex Pro VPN" : sessionName);
-        builder.setMtu(ConfigBuilder.MTU);
-        builder.addAddress("172.19.0.1", 30);
-        builder.addRoute("0.0.0.0", 0);
-        try {
-            builder.addAddress("fdfe:dcba:9876::1", 126);
-            builder.addRoute("::", 0);
-        } catch (Exception ignored) {
+    private void startTun(long gen, String config, String sessionName)
+            throws Exception {
+        synchronized (stateLock) {
+            // Serialized with stop: no TUN resurrection after cancel.
+            checkCancelled(gen);
+            Builder builder = new Builder();
+            builder.setSession(sessionName.isEmpty() ? "Hex Pro VPN" : sessionName);
+            builder.setMtu(ConfigBuilder.MTU);
+            builder.addAddress("172.19.0.1", 30);
+            builder.addRoute("0.0.0.0", 0);
+            try {
+                builder.addAddress("fdfe:dcba:9876::1", 126);
+                builder.addRoute("::", 0);
+            } catch (Exception ignored) {
+            }
+            builder.addDnsServer("1.1.1.1");
+            builder.addDnsServer("8.8.8.8");
+            builder.setBlocking(false);
+            try {
+                builder.addDisallowedApplication(getPackageName());
+            } catch (Exception ignored) {
+            }
+            tunInterface = builder.establish();
+            if (tunInterface == null) {
+                throw new Exception(I18n.t("ساخت رابط VPN انجام نشد"));
+            }
+            int tunFd = tunInterface.detachFd();
+            tunInterface = null;
+            controller = Libv2ray.newCoreController(this);
+            controller.startLoop(config, tunFd);
         }
-        builder.addDnsServer("1.1.1.1");
-        builder.addDnsServer("8.8.8.8");
-        builder.setBlocking(false);
-        try {
-            builder.addDisallowedApplication(getPackageName());
-        } catch (Exception ignored) {
-        }
-        tunInterface = builder.establish();
-        if (tunInterface == null) throw new Exception(I18n.t("ساخت رابط VPN انجام نشد"));
-        int tunFd = tunInterface.detachFd();
-        tunInterface = null;
-        controller = Libv2ray.newCoreController(this);
-        controller.startLoop(config, tunFd);
     }
 
-    private synchronized void stopCoresOnly() {
-        if (firefoxProxy != null) {
+    /** Stop cores only if gen is still current (stale cleanup must
+     *  never kill a newer generation's cores). */
+    private void stopCoresOnly(long gen) {
+        synchronized (stateLock) {
+            if (gen != generation) return;
+            stopCoresOnlyLocked(false);
+        }
+    }
+
+    private void stopFirefoxProxyOnly() {
+        synchronized (stateLock) {
+            if (firefoxProxy != null) {
+                firefoxProxy.stop();
+                firefoxProxy = null;
+            }
+        }
+    }
+
+    /** Clean a partial TUN/controller we started (Firefox retry). */
+    private void stopTunOnly(long gen) {
+        synchronized (stateLock) {
+            if (gen != generation) return;
+            if (controller != null) {
+                try { controller.stopLoop(); } catch (Throwable ignored) {}
+                controller = null;
+            }
+            if (tunInterface != null) {
+                try { tunInterface.close(); } catch (Exception ignored) {}
+                tunInterface = null;
+            }
+        }
+    }
+
+    /** Caller holds stateLock. keepFirefoxProxy preserves the new
+     *  Firefox proxy while the previous engine is torn down. */
+    private void stopCoresOnlyLocked(boolean keepFirefoxProxy) {
+        if (!keepFirefoxProxy && firefoxProxy != null) {
             firefoxProxy.stop();
             firefoxProxy = null;
         }
@@ -1056,44 +1498,75 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         if (aetherProcess != null) {
             try {
                 aetherProcess.destroy();
-                if (!aetherProcess.waitFor(3, TimeUnit.SECONDS)) {
-                    aetherProcess.destroyForcibly();
+                if (!Compat.waitFor(aetherProcess, 3, TimeUnit.SECONDS)) {
+                    aetherProcess.destroy(); // destroyForcibly is API 26
                 }
             } catch (Exception ignored) {
             }
             aetherProcess = null;
         }
+        if (!keepFirefoxProxy) FirefoxAuth.controlSocksPort = 0;
     }
 
-    private synchronized void stopAll() {
-        stopCoresOnly();
-        running = false;
-        connecting = false;
-        connectedName = "";
-        connectedSince = 0;
-        setStatus(I18n.t("قطع است"));
-        broadcast();
-        stopForeground(true);
+    private void stopAll(long gen) {
+        synchronized (stateLock) {
+            if (gen != generation) return; // newer start owns the service
+            stopCoresOnlyLocked(false);
+            running = false;
+            connecting = false;
+            exitVerified = false;
+            exitChecking = false;
+            pendingSave = false;
+            hasPrev = false;
+            connectedName = "";
+            connectedSince = 0;
+            setStatus(I18n.t("قطع است"));
+            broadcast();
+            stopForeground(true);
+        }
     }
 
     @Override
     public void onRevoke() {
-        stopRequested = true;
-        stopAll();
+        long gen;
+        synchronized (stateLock) {
+            gen = ++generation;
+            currentGeneration = gen;
+            stopRequested = true;
+        }
+        if (worker != null) worker.interrupt();
+        if (watchdogThread != null) watchdogThread.interrupt();
+        stopAll(gen);
         stopSelf();
         super.onRevoke();
     }
 
     @Override
     public void onDestroy() {
-        stopRequested = true;
-        stopAll();
+        long gen;
+        synchronized (stateLock) {
+            gen = ++generation;
+            currentGeneration = gen;
+            stopRequested = true;
+        }
+        if (worker != null) worker.interrupt();
+        if (watchdogThread != null) watchdogThread.interrupt();
+        stopAll(gen);
         super.onDestroy();
     }
 
     private void setStatus(String s) {
         statusText = s;
         broadcast();
+    }
+
+    /** Status from a connect worker: stale generations are discarded. */
+    private void setStatus(long gen, String s) {
+        synchronized (stateLock) {
+            if (gen != generation) return;
+            statusText = s;
+            broadcast();
+        }
     }
 
     private void broadcast() {

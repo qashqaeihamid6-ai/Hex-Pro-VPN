@@ -17,6 +17,7 @@ import org.json.JSONObject;
 public class FirefoxLoginActivity extends Activity {
 
     private WebView web;
+    private volatile boolean handled = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,17 +61,35 @@ public class FirefoxLoginActivity extends Activity {
         public void postMessage(String json) {
             try {
                 JSONObject o = new JSONObject(json);
-                if ("login".equals(o.optString("t"))) {
+                if ("login".equals(o.optString("t")) && !handled) {
                     String token = o.optString("sessionToken", "");
                     if (FirefoxAuth.isSessionToken(token)) {
-                        VpnEngineService.logEvent("[firefox:login] session captured");
-                        Store.saveFirefoxSession(FirefoxLoginActivity.this,
+                        handled = true;
+                        // Success only if the save reports true AND
+                        // the session reads back (issue 7).
+                        boolean saved = Store.saveFirefoxSession(
+                                FirefoxLoginActivity.this,
                                 token, o.optString("email", ""));
+                        boolean ok = saved && token.equals(
+                                Store.firefoxSession(FirefoxLoginActivity.this));
+                        VpnEngineService.logEvent(ok
+                                ? "[firefox:login] session captured and verified"
+                                : "[firefox:login] session save failed");
                         runOnUiThread(() -> {
-                            Toast.makeText(FirefoxLoginActivity.this,
-                                    I18n.t("ورود موزیلا انجام شد ✅"),
-                                    Toast.LENGTH_LONG).show();
-                            finish();
+                            if (ok) {
+                                Toast.makeText(FirefoxLoginActivity.this,
+                                        I18n.t("ورود موزیلا انجام شد ✅"),
+                                        Toast.LENGTH_LONG).show();
+                                setResult(RESULT_OK);
+                                finish();
+                            } else {
+                                // Stay on the sign-in page for a retry;
+                                // never claim success.
+                                handled = false;
+                                Toast.makeText(FirefoxLoginActivity.this,
+                                        I18n.t("ورود موزیلا ذخیره نشد؛ دوباره تلاش کن"),
+                                        Toast.LENGTH_LONG).show();
+                            }
                         });
                     }
                 }

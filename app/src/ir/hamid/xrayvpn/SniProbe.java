@@ -33,7 +33,7 @@ public final class SniProbe {
     private SniProbe() {}
 
     public static String sniListArg() {
-        return String.join(",", SNI_LIST);
+        return Compat.join(",", SNI_LIST);
     }
 
     /** Probe one name; true if TLS handshake completes. */
@@ -50,8 +50,9 @@ public final class SniProbe {
                         new SNIHostName(sni)));
             }
             try {
+                // API 29+; on API 24-28 this throws NoSuchMethodError.
                 p.setApplicationProtocols(new String[]{"h2"});
-            } catch (Exception ignored) {}
+            } catch (Throwable ignored) {}
             tls.setSSLParameters(p);
             tls.startHandshake();
             tls.close();

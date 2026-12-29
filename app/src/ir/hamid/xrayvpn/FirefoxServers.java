@@ -65,8 +65,16 @@ public final class FirefoxServers {
 
     public static List<Server> fetch() throws Exception {
         FirefoxAuth.Resp r = FirefoxAuth.httpRetry("servers", "GET", LIST_URL, null, null);
-        if (r.code != 200) throw new FirefoxAuth.StageException("servers", r.code, "");
-        List<Server> list = parse(r.body);
+        // Status first: a non-JSON error body must not mask stage+code.
+        if (r.code != 200) throw new FirefoxAuth.StageException("servers", r.code,
+                FirefoxAuth.nonJsonDetail(r));
+        List<Server> list;
+        try {
+            list = parse(r.body == null ? "" : r.body);
+        } catch (Exception e) {
+            throw new FirefoxAuth.StageException("servers", r.code,
+                    FirefoxAuth.nonJsonDetail(r));
+        }
         if (list.isEmpty()) throw new FirefoxAuth.StageException("servers", r.code,
                 I18n.t("لیست خالی برگشت"));
         return list;
@@ -105,28 +113,76 @@ public final class FirefoxServers {
         }
     }
 
-    /** Probe up to n candidates in parallel-ish sequence, fastest first. */
-    public static List<Server> rank(List<Server> cands, int n, int timeoutMs) {
-        List<Server> probed = new ArrayList<>();
-        List<Thread> threads = new ArrayList<>();
-        int count = Math.min(n, cands.size());
-        for (int i = 0; i < count; i++) {
-            final Server s = cands.get(i);
-            probed.add(s);
-            Thread t = new Thread(() -> probe(s, timeoutMs));
-            t.setDaemon(true);
-            threads.add(t);
-            t.start();
+    /** Outcome of a grouped probe, with honest counts for UI/log/diag. */
+    public static final class RankResult {
+        /** Reachable servers fastest-first, then unprobed remainder. */
+        public final List<Server> ranked;
+        public final int probed;     // servers actually TCP-probed
+        public final int total;      // candidates available
+        public final int reachable;  // probed servers that answered
+        public final int groups;     // probe groups actually run
+        RankResult(List<Server> ranked, int probed, int total,
+                   int reachable, int groups) {
+            this.ranked = ranked; this.probed = probed; this.total = total;
+            this.reachable = reachable; this.groups = groups;
         }
-        for (Thread t : threads) {
-            try { t.join(timeoutMs + 1000); } catch (Exception ignored) {}
-        }
+    }
+
+    /**
+     * Probe candidates in parallel groups of groupSize, fastest first.
+     * v3.3: if a group yields fewer than minReachable answers, keep
+     * probing the NEXT group (the old code stopped at the first 12, so
+     * 8/12 reachable hid whether later servers worked) until
+     * minReachable is met, candidates run out, or budgetMs expires.
+     * Counts in the result are what was really probed, never assumed.
+     */
+    public static RankResult rankGrouped(List<Server> cands, int groupSize,
+                                         int timeoutMs, long budgetMs,
+                                         int minReachable) {
+        long deadline = System.currentTimeMillis()
+                + Math.max(budgetMs, timeoutMs + 1000L);
         List<Server> ok = new ArrayList<>();
-        for (Server s : probed) if (s.probeMs >= 0) ok.add(s);
+        int probed = 0, groups = 0, next = 0;
+        while (next < cands.size()) {
+            if (groups > 0 && ok.size() >= minReachable) break;
+            if (groups > 0 && System.currentTimeMillis() >= deadline) break;
+            int count = Math.min(groupSize, cands.size() - next);
+            List<Thread> threads = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                final Server s = cands.get(next + i);
+                Thread t = new Thread(() -> probe(s, timeoutMs));
+                t.setDaemon(true);
+                threads.add(t);
+                t.start();
+            }
+            long joinDeadline = Math.min(deadline,
+                    System.currentTimeMillis() + timeoutMs + 1000L);
+            for (Thread t : threads) {
+                long wait = joinDeadline - System.currentTimeMillis();
+                if (wait <= 0) break;
+                try { t.join(wait); } catch (Exception ignored) {}
+            }
+            for (int i = 0; i < count; i++) {
+                Server s = cands.get(next + i);
+                probed++;
+                if (s.probeMs >= 0) ok.add(s);
+            }
+            next += count;
+            groups++;
+            if (ok.size() >= minReachable) break;
+        }
         ok.sort((a, b) -> Long.compare(a.probeMs, b.probeMs));
-        // Unprobed remainder as fallback after probed-ok.
-        for (int i = count; i < cands.size(); i++) ok.add(cands.get(i));
-        return ok;
+        int reachable = ok.size();
+        // Unprobed remainder as fallback after probed-ok (probeMs stays
+        // -1 for probed-dead, untouched for never-probed; callers that
+        // only try probeMs>=0 simply skip both).
+        for (int i = next; i < cands.size(); i++) ok.add(cands.get(i));
+        return new RankResult(ok, probed, cands.size(), reachable, groups);
+    }
+
+    /** Probe in groups of n (continuing while few answer), fastest first. */
+    public static List<Server> rank(List<Server> cands, int n, int timeoutMs) {
+        return rankGrouped(cands, n, timeoutMs, 20000, 6).ranked;
     }
 
     /** Distinct free countries {code,name} for UI picker. */

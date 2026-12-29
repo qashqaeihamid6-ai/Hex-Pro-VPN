@@ -13,7 +13,6 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -136,7 +135,7 @@ public final class FirefoxAuth {
         String hash = "";
         if (body != null) {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            hash = Base64.getEncoder().encodeToString(md.digest(
+            hash = Compat.b64(md.digest(
                     ("hawk.1.payload\napplication/json\n" + body + "\n")
                             .getBytes(StandardCharsets.UTF_8)));
         }
@@ -146,7 +145,7 @@ public final class FirefoxAuth {
                 + "\n" + path + "\n" + u.getHost() + "\n" + port + "\n" + hash + "\n\n";
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(key, "HmacSHA256"));
-        String macB64 = Base64.getEncoder().encodeToString(
+        String macB64 = Compat.b64(
                 mac.doFinal(normalized.getBytes(StandardCharsets.UTF_8)));
         return "Hawk id=\"" + hexOf(id) + "\", ts=\"" + ts + "\", nonce=\"" + nonce
                 + "\", " + (hash.isEmpty() ? "" : "hash=\"" + hash + "\", ")
@@ -156,11 +155,30 @@ public final class FirefoxAuth {
     private static String nonce() {
         byte[] b = new byte[6];
         new SecureRandom().nextBytes(b);
-        return Base64.getEncoder().encodeToString(b);
+        return Compat.b64(b);
     }
 
     static final class Resp {
-        int code; String body; Map<String, String> headers = new HashMap<>();
+        int code; String body = ""; Map<String, String> headers = new HashMap<>();
+    }
+
+    /**
+     * Detail for a response whose body is not usable JSON: stage and
+     * HTTP code are preserved by StageException; the raw body (often an
+     * HTML error page) is never shown to the user, only its type.
+     */
+    public static String nonJsonDetail(Resp r) {
+        String ct = r == null ? null : r.headers.get("content-type");
+        return I18n.t("پاسخ غیر JSON از موزیلا")
+                + (ct == null || ct.isEmpty() ? "" : " (" + ct + ")");
+    }
+
+    /** Parse JSON body, or null when empty/non-JSON (never throws). */
+    static JSONObject jsonOrNull(String body) {
+        if (body == null) return null;
+        String t = body.trim();
+        if (!t.startsWith("{")) return null;
+        try { return new JSONObject(t); } catch (Exception e) { return null; }
     }
 
     static Resp http(String method, String url, String body,
@@ -196,16 +214,22 @@ public final class FirefoxAuth {
                 r.headers.put(e.getKey().toLowerCase(), e.getValue().get(0));
             }
         }
-        InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
-        StringBuilder sb = new StringBuilder();
-        if (in != null) {
-            try (BufferedReader br = new BufferedReader(
-                    new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
+        // Body is optional: status/headers already captured above, so a
+        // missing or unreadable body must not lose the HTTP code.
+        try {
+            InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
+            StringBuilder sb = new StringBuilder();
+            if (in != null) {
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
             }
+            r.body = sb.toString();
+        } catch (Exception bodyError) {
+            r.body = "";
         }
-        r.body = sb.toString();
         c.disconnect();
         return r;
     }
@@ -257,9 +281,16 @@ public final class FirefoxAuth {
             h.put("Authorization", hawkHeader("POST", FXA_API + "/oauth/token",
                     body, creds[0], creds[1], ts, nonce()));
             Resp r = httpRetry("token", "POST", FXA_API + "/oauth/token", body, h);
-            JSONObject o = new JSONObject(r.body.isEmpty() ? "{}" : r.body);
-            if (r.code == 200 && o.has("access_token")) {
+            JSONObject o = jsonOrNull(r.body);
+            if (r.code == 200 && o != null && o.has("access_token")) {
                 return o.getString("access_token");
+            }
+            if (o == null) {
+                // e.g. an HTML 406/451/502 page: keep stage + HTTP code,
+                // never surface the raw body or a JSON parse error.
+                if (r.code == 406) throw new StageException("token", 406,
+                        I18n.t("موزیلا درخواست را رد کرد؛ شبکه را عوض کن یا دوباره تلاش کن"));
+                throw new StageException("token", r.code, nonJsonDetail(r));
             }
             int errno = o.optInt("errno", 0);
             if (errno == 111 && attempt == 0 && o.has("serverTime")) {
@@ -269,7 +300,7 @@ public final class FirefoxAuth {
             if (errno == 110) throw new StageException("login", r.code,
                     I18n.t("نشست موزیلا تمام شده؛ دوباره وارد شو"));
             if (r.code == 406) throw new StageException("token", 406,
-                    I18n.t("موزیلا درخواست را رد کرد؛ شبکه را عوض کن یا اول با موتور دیگری وصل شو"));
+                    I18n.t("موزیلا درخواست را رد کرد؛ شبکه را عوض کن یا دوباره تلاش کن"));
             throw new StageException("token", r.code, "errno=" + errno);
         }
         throw new StageException("token", 0, "");
@@ -283,9 +314,10 @@ public final class FirefoxAuth {
         if (r.code == 401) throw new StageException("guardian", 401, I18n.t("ورود موزیلا رد شد؛ دوباره وارد شو"));
         if (r.code == 403) throw new StageException("guardian", 403, I18n.t("این حساب موزیلا به VPN فایرفاکس دسترسی ندارد"));
         if (r.code == 429) throw new StageException("guardian", 429, I18n.t("سهمیه‌ی ماهانه‌ی فایرفاکس (۵۰ گیگ) تمام شده"));
-        if (r.code == 451) throw new StageException("guardian", 451, I18n.t("VPN فایرفاکس در این منطقه در دسترس نیست؛ اول با موتور دیگری وصل شو"));
-        if (r.code != 200) throw new StageException("guardian", r.code, "");
-        JSONObject o = new JSONObject(r.body);
+        if (r.code == 451) throw new StageException("guardian", 451, I18n.t("VPN فایرفاکس در این منطقه در دسترس نیست"));
+        if (r.code != 200) throw new StageException("guardian", r.code, nonJsonDetail(r));
+        JSONObject o = jsonOrNull(r.body);
+        if (o == null) throw new StageException("guardian", r.code, nonJsonDetail(r));
         Pass p = new Pass();
         p.token = o.optString("token", "");
         if (p.token.isEmpty()) throw new StageException("guardian", r.code, I18n.t("مجوز خالی برگشت"));
@@ -311,7 +343,9 @@ public final class FirefoxAuth {
         try {
             String[] parts = jwt.split("\\.");
             if (parts.length != 3) return 0;
-            String payload = new String(Base64.getUrlDecoder().decode(parts[1]),
+            String b64 = parts[1];
+            while (b64.length() % 4 != 0) b64 += "="; // JWT omits padding
+            String payload = new String(Compat.b64UrlDecode(b64),
                     StandardCharsets.UTF_8);
             return new JSONObject(payload).optLong("exp", 0);
         } catch (Exception e) {

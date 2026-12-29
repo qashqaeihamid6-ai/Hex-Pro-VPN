@@ -62,6 +62,58 @@ public class Store {
         prefs(ctx).edit().putInt(KEY_SELECTED, idx).apply();
     }
 
+    // Stable profile identity (issue 10): selection keyed by link, not
+    // index, so deleting another profile never shifts the selection.
+    public static String selectedLink(Context ctx) {
+        return prefs(ctx).getString("selected_link", "");
+    }
+
+    public static void setSelectedLink(Context ctx, String link) {
+        prefs(ctx).edit().putString("selected_link", link == null ? "" : link).apply();
+    }
+
+    // ---- Firefox country / last error, unified in Store (issues 5,6) ----
+    // v3.1/3.2 bug: panel wrote hamid_vpn_pro, service read hamid_xray.
+    // Canonical file is hamid_xray; migrate the panel's old value once.
+    private static SharedPreferences legacyPrefs(Context ctx) {
+        return ctx.getSharedPreferences("hamid_vpn_pro", Context.MODE_PRIVATE);
+    }
+
+    public static String firefoxCountry(Context ctx) {
+        String v = prefs(ctx).getString("firefox_country", null);
+        if (v == null) {
+            v = legacyPrefs(ctx).getString("firefox_country", "");
+            if (!v.isEmpty()) setFirefoxCountry(ctx, v);
+        }
+        return v;
+    }
+
+    public static void setFirefoxCountry(Context ctx, String country) {
+        prefs(ctx).edit().putString("firefox_country",
+                country == null ? "" : country).apply();
+    }
+
+    public static String firefoxLastError(Context ctx) {
+        String v = prefs(ctx).getString("firefox_last_error", null);
+        if (v == null) {
+            v = legacyPrefs(ctx).getString("firefox_last_error", "");
+            if (!v.isEmpty()) setFirefoxLastError(ctx, v);
+        }
+        return v;
+    }
+
+    public static void setFirefoxLastError(Context ctx, String error) {
+        if (error == null || error.isEmpty()) {
+            prefs(ctx).edit().remove("firefox_last_error").apply();
+        } else {
+            prefs(ctx).edit().putString("firefox_last_error", error).apply();
+        }
+    }
+
+    public static void clearFirefoxLastError(Context ctx) {
+        setFirefoxLastError(ctx, "");
+    }
+
     private static SharedPreferences prefs(Context ctx) {
         return ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
     }
@@ -138,7 +190,8 @@ public class Store {
         return (SecretKey) ks.getKey("hex_firefox", null);
     }
 
-    public static void saveFirefoxSession(Context ctx, String token, String email) {
+    /** Returns true only if the session was stored and reads back (issue 7). */
+    public static boolean saveFirefoxSession(Context ctx, String token, String email) {
         try {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.ENCRYPT_MODE, firefoxKey());
@@ -149,8 +202,11 @@ public class Store {
                     .putString("firefox_session_iv",
                             Base64.encodeToString(c.getIV(), Base64.NO_WRAP))
                     .putString("firefox_email", email == null ? "" : email)
-                    .apply();
-        } catch (Exception ignored) {}
+                    .commit();
+            return token != null && token.equals(firefoxSession(ctx));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     public static String firefoxSession(Context ctx) {

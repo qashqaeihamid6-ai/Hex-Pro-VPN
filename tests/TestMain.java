@@ -301,6 +301,13 @@ public class TestMain {
         check("v32 retry 503 not 451", FirefoxAuth.shouldRetry(503) && !FirefoxAuth.shouldRetry(451) && !FirefoxAuth.shouldRetry(429));
         check("v32 connect status parse", FirefoxProxy.parseStatus("HTTP/1.1 200 Connection Established")==200 && FirefoxProxy.parseStatus("HTTP/1.1 401 Unauthorized")==401 && FirefoxProxy.parseStatus(null)==0);
         check("v32 i18n stage en", I18n.has("مجوز فایرفاکس (Guardian)") && I18n.has("خانواده‌ی سایفون"));
+        // v3.3 issue fixes
+        check("v33 compat join list", "a,b".equals(Compat.join(",", java.util.Arrays.asList("a","b"))));
+        check("v33 compat join array", "a/b".equals(Compat.join("/", new String[]{"a","b"})));
+        check("v33 compat b64 roundtrip", "hi".equals(new String(Compat.b64UrlDecode(Compat.b64("hi".getBytes("UTF-8"))), "UTF-8")));
+        check("v33 compat waitfor true", Compat.waitFor(new ProcessBuilder("true").start(), 5, java.util.concurrent.TimeUnit.SECONDS));
+        check("v33 nonjson describe keeps code", FirefoxAuth.describe("token",406,"non-json").contains("406"));
+        check("v33 i18n firefox panel en", I18n.has("هنوز وارد حساب موزیلا نشده‌ای") || I18n.has("هنوز وارد حساب موزیلا نشده ای"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }
