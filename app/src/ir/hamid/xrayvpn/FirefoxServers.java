@@ -11,7 +11,12 @@ import java.util.List;
 /**
  * Firefox VPN server list from Mozilla Remote Settings (public,
  * no auth): vpn-serverlist collection, same Firefox reads.
- * Free tier: locked countries and quarantined servers filtered out.
+ * v4.2: ALL countries are kept. "locked" countries are premium /
+ * default-browser gated in Firefox (only ~6 are free: US, DE, JP,
+ * AU, AR, ZA + recommended/catch-all); they are shown with a lock
+ * and can be tried explicitly, but auto mode tries free first.
+ * Quarantined servers are kept flagged (country still listed) but
+ * never used as candidates.
  * Probe ranking by TCP connect time; per-network remembered server
  * tried first (caller passes it).
  */
@@ -26,6 +31,8 @@ public final class FirefoxServers {
         public String countryName = "";
         public String hostname = "";
         public int port = 2499;
+        public boolean locked = false;
+        public boolean quarantined = false;
         public long probeMs = -1;
         public String key() { return hostname + ":" + port; }
     }
@@ -38,7 +45,7 @@ public final class FirefoxServers {
         if (data == null) return out;
         for (int i = 0; i < data.length(); i++) {
             JSONObject c = data.getJSONObject(i);
-            if (c.optBoolean("locked", false)) continue;
+            boolean locked = c.optBoolean("locked", false);
             String code = c.optString("code", "");
             String name = c.optString("name", code);
             JSONArray cities = c.optJSONArray("cities");
@@ -48,7 +55,6 @@ public final class FirefoxServers {
                 if (servers == null) continue;
                 for (int k = 0; k < servers.length(); k++) {
                     JSONObject s = servers.getJSONObject(k);
-                    if (s.optBoolean("quarantined", false)) continue;
                     String host = s.optString("hostname", "");
                     if (host.isEmpty()) continue;
                     Server srv = new Server();
@@ -56,6 +62,8 @@ public final class FirefoxServers {
                     srv.countryName = name;
                     srv.hostname = host;
                     srv.port = s.optInt("port", 2499);
+                    srv.locked = locked;
+                    srv.quarantined = s.optBoolean("quarantined", false);
                     out.add(srv);
                 }
             }
@@ -80,15 +88,26 @@ public final class FirefoxServers {
         return list;
     }
 
-    /** Filter by chosen country ("" = any), remembered server first. */
+    /** Filter by chosen country ("" = any), remembered server first.
+     *  Auto: free (unlocked) servers first, locked as later fallback.
+     *  Explicit country: only that country (locked included, tried
+     *  as-is); empty if it has no usable server, so the caller can
+     *  fail honestly instead of silently connecting elsewhere. */
     public static List<Server> candidates(List<Server> all, String country,
                                           String rememberedKey) {
         List<Server> out = new ArrayList<>();
+        boolean explicit = country != null && !country.isEmpty();
         for (Server s : all) {
-            if (country == null || country.isEmpty()
-                    || country.equalsIgnoreCase(s.country)) out.add(s);
+            if (s.quarantined) continue;
+            if (!explicit || country.equalsIgnoreCase(s.country)) out.add(s);
         }
-        if (out.isEmpty()) out.addAll(all);
+        if (!explicit) {
+            // Stable partition: unlocked first, locked after.
+            List<Server> free = new ArrayList<>(), locked = new ArrayList<>();
+            for (Server s : out) (s.locked ? locked : free).add(s);
+            out = free;
+            out.addAll(locked);
+        }
         if (rememberedKey != null && !rememberedKey.isEmpty()) {
             for (int i = 0; i < out.size(); i++) {
                 if (rememberedKey.equals(out.get(i).key())) {
@@ -185,11 +204,13 @@ public final class FirefoxServers {
         return rankGrouped(cands, n, timeoutMs, 20000, 6).ranked;
     }
 
-    /** Distinct free countries {code,name} for UI picker. */
+    /** Distinct countries {code,name} for UI picker (REC pseudo-
+     *  country excluded; it is the automatic/recommended entry). */
     public static List<String[]> countries(List<Server> all) {
         List<String[]> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (Server s : all) {
+            if ("REC".equalsIgnoreCase(s.country)) continue;
             if (seen.add(s.country)) out.add(new String[]{s.country, s.countryName});
         }
         return out;

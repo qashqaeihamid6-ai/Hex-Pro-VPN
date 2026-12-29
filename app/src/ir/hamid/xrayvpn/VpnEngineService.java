@@ -548,6 +548,7 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             throws Exception {
         checkCancelled(gen);
         engineKey = mode;
+        engineLabel = labelOf(mode); // live home display per stage
         endpoint = "";
         exitIp = "";
         exitLoc = "";
@@ -787,6 +788,8 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 + (countryMissing
                         ? " " + I18n.t("(کشور انتخابی سروری ندارد؛ همه‌ی کشورها بررسی می‌شوند)")
                         : ""));
+        if (cands.isEmpty()) throw new FirefoxAuth.StageException("servers", 0,
+                I18n.t("کشور انتخابی سرور قابل استفاده‌ای ندارد؛ کشور دیگری انتخاب کن"));
         checkCancelled(gen);
         setStatus(gen, I18n.t("بررسی سرورهای فایرفاکس…"));
         // Probe in groups of 12, continuing to the next group while

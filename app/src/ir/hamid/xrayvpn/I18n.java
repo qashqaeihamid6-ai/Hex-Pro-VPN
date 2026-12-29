@@ -517,6 +517,8 @@ public final class I18n {
         EN_TABLE.put("تأیید ", "Confirm ");
         EN_TABLE.put("موتور انتخاب‌شده · ", "Selected engine · ");
         EN_TABLE.put("انتخاب هوشمند مسیر اتصال", "Smart connection route");
+        EN_TABLE.put("تلاش با ", "Trying ");
+        EN_TABLE.put("کشور انتخابی سرور قابل استفاده‌ای ندارد؛ کشور دیگری انتخاب کن", "The chosen country has no usable server; pick another country");
         EN_TABLE.put("تنظیمات اتصال فایرفاکس", "Firefox connection settings");
         EN_TABLE.put("تنظیمات فایرفاکس در تب فایرفاکس است", "Firefox settings are in the Firefox tab");
         EN_TABLE.put("اتصال با فایرفاکس", "Connect with Firefox");

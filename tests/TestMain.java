@@ -284,7 +284,16 @@ public class TestMain {
         check("firefox channel js login", FirefoxAuth.CHANNEL_JS.contains("fxaccounts:login"));
         String srvJson = "{\"data\":[{\"code\":\"US\",\"name\":\"United States\",\"locked\":false,\"cities\":[{\"servers\":[{\"hostname\":\"us.example\",\"port\":2499},{\"hostname\":\"q.example\",\"quarantined\":true}]}]},{\"code\":\"DE\",\"locked\":true,\"cities\":[{\"servers\":[{\"hostname\":\"de.example\"}]}]}]}";
         java.util.List<FirefoxServers.Server> srvs = FirefoxServers.parse(srvJson);
-        check("firefox servers filter locked/quarantined", srvs.size()==1 && "US".equals(srvs.get(0).country));
+        check("v42 firefox all countries kept incl locked", srvs.size()==3);
+        check("v42 locked flag", srvs.get(2).locked && !srvs.get(0).locked);
+        check("v42 quarantined flagged not candidate",
+                FirefoxServers.candidates(srvs,"","").stream().noneMatch(s->s.quarantined));
+        check("v42 auto free before locked",
+                "US".equals(FirefoxServers.candidates(srvs,"","").get(0).country));
+        check("v42 explicit locked country tried",
+                FirefoxServers.candidates(srvs,"DE","").size()==1);
+        check("v42 explicit missing country empty",
+                FirefoxServers.candidates(srvs,"FR","").isEmpty());
         check("firefox candidates remembered first", FirefoxServers.candidates(srvs,"","us.example:2499").get(0).hostname.equals("us.example"));
         FirefoxAuth.Pass fpass = new FirefoxAuth.Pass();
         java.util.Map<String,String> qh = new java.util.HashMap<>();

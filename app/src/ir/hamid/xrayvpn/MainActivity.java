@@ -106,6 +106,7 @@ public class MainActivity extends Activity {
     private UiViews.FlagView flagView;
     private UiViews.SignalView signalView;
     private TextView brandVpnTv, statusPillTv, statusTv, subtitleTv,
+            summaryCurrentTv,
             countryTv, ipTv, pingTv, engineTv, bannerSubTv;
     private IconView pillIcon, bannerIcon;
     private LinearLayout pillBox, bannerBox, stageCard, errorCard;
@@ -959,10 +960,9 @@ public class MainActivity extends Activity {
         texts.setLayoutDirection(dir());
         texts.addView(previewTv("موتور اتصال", 11,
                 Color.parseColor("#A5A2BD"), false));
-        TextView current = previewTv(engineDisplay(engine()), 15,
+        summaryCurrentTv = previewTv(engineDisplay(engine()), 15,
                 Color.parseColor("#F5F4FF"), true);
-        if (!"auto".equals(engine()))
-            current.setTextDirection(View.TEXT_DIRECTION_LTR);
+        TextView current = summaryCurrentTv;
         LinearLayout.LayoutParams cLp = lp(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1343,6 +1343,20 @@ public class MainActivity extends Activity {
         }
     };
 
+    /** Protocol/engine actually in use right now, for home display.
+     *  Prefer the service label (e.g. "WARP · MASQUE", "Xray · VLESS");
+     *  fall back to the engine key's display name. Empty when idle. */
+    private String activeProtocolLabel() {
+        if (!VpnEngineService.running && !VpnEngineService.connecting)
+            return "";
+        String label = VpnEngineService.engineLabel;
+        if (label != null && !label.isEmpty() && !"—".equals(label))
+            return I18n.t(label);
+        String key = VpnEngineService.engineKey;
+        if (key == null || key.isEmpty() || "auto".equals(key)) return "";
+        return engineDisplay(key);
+    }
+
     private void refreshHome() {
         if (tab == 5) { refreshLog(); return; }
         if (tab != 0 || statusTv == null) return;
@@ -1375,10 +1389,23 @@ public class MainActivity extends Activity {
                 ? (System.currentTimeMillis()
                         - VpnEngineService.connectedSince) / 1000 : 0;
         int subColor = Color.parseColor("#AAA5C4");
+        // v4.2: always name the protocol/engine that actually
+        // connected (auto mode used to hide it). Live: engineKey/
+        // engineLabel update on every fallback stage, and this
+        // refresh runs every 500ms.
+        String proto = activeProtocolLabel();
+        if (summaryCurrentTv != null) {
+            summaryCurrentTv.setText((running || connecting) && !proto.isEmpty()
+                    ? ("auto".equals(engine())
+                            ? I18n.t("انتخاب هوشمند") + " · " + proto
+                            : proto)
+                    : engineDisplay(engine()));
+        }
         if (running && exitVerified) {
             statusTv.setText(I18n.t("اتصال امن برقرار است"));
             long ping = VpnEngineService.pingMs;
-            subtitleTv.setText(faClock(elapsed) + " · "
+            subtitleTv.setText((proto.isEmpty() ? "" : proto + " · ")
+                    + faClock(elapsed) + " · "
                     + NetUtil.countryFa(VpnEngineService.exitLoc)
                     + (ping >= 0 ? " · " + faNum(ping) + " ms" : "")
                     + (VpnEngineService.exitIp.isEmpty() ? ""
@@ -1388,14 +1415,17 @@ public class MainActivity extends Activity {
             statusTv.setText(I18n.t(exitChecking
                     ? "تونل برقرار است؛ بررسی خروجی…"
                     : "تونل برقرار است؛ خروجی تأیید نشده"));
-            subtitleTv.setText(faClock(elapsed) + " · " + I18n.t(exitChecking
+            subtitleTv.setText((proto.isEmpty() ? "" : proto + " · ")
+                    + faClock(elapsed) + " · " + I18n.t(exitChecking
                     ? "در حال بررسی خروجی…" : "خروجی هنوز تأیید نشده است"));
             subColor = BLUE;
         } else if (connecting) {
             statusTv.setText(I18n.t("در حال اتصال…"));
             String stage = VpnEngineService.scanStageLabel;
-            subtitleTv.setText(stage == null || stage.isEmpty()
-                    ? I18n.t(VpnEngineService.statusText) : I18n.t(stage));
+            subtitleTv.setText((proto.isEmpty() ? ""
+                    : I18n.t("تلاش با ") + proto + " · ")
+                    + (stage == null || stage.isEmpty()
+                    ? I18n.t(VpnEngineService.statusText) : I18n.t(stage)));
         } else if (!VpnEngineService.lastError.isEmpty()) {
             statusTv.setText(I18n.t("اتصال برقرار نشد"));
             subtitleTv.setText(I18n.t(VpnEngineService.lastError));

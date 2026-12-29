@@ -13,6 +13,7 @@ public final class CountryLatency {
         public final String code;
         final List<FirefoxServers.Server> samples = new ArrayList<>();
         public long ms = PENDING;
+        public boolean locked = false;
         public Entry(String code) { this.code = code; }
     }
 

@@ -199,12 +199,15 @@ public class FirefoxCountriesActivity extends Activity {
                 List<FirefoxServers.Server> all = FirefoxServers.fetch();
                 Map<String, CountryLatency.Entry> byCode = new LinkedHashMap<>();
                 for (FirefoxServers.Server s : all) {
-                    if (s.country == null || s.country.isEmpty()) continue;
+                    if (s.country == null || s.country.isEmpty()
+                            || "REC".equalsIgnoreCase(s.country)) continue;
                     CountryLatency.Entry e = byCode.get(s.country);
                     if (e == null) {
                         e = new CountryLatency.Entry(s.country);
                         byCode.put(s.country, e);
                     }
+                    e.locked = s.locked;
+                    if (s.quarantined) continue;
                     boolean dup = false;
                     for (FirefoxServers.Server x : e.samples)
                         if (x.key().equals(s.key())) dup = true;
@@ -228,7 +231,7 @@ public class FirefoxCountriesActivity extends Activity {
 
     private void probeAll() {
         if (pool != null) pool.shutdownNow();
-        pool = Executors.newFixedThreadPool(5);
+        pool = Executors.newFixedThreadPool(10);
         for (final CountryLatency.Entry e : entries) {
             e.ms = CountryLatency.PENDING;
             pool.execute(() -> {
@@ -253,9 +256,10 @@ public class FirefoxCountriesActivity extends Activity {
             if (e.ms >= 0) answered++;
         if (!entries.isEmpty()) {
             statusTv.setText(I18n.EN
-                    ? answered + " of " + entries.size() + " countries answered"
+                    ? answered + " of " + entries.size()
+                            + " countries answered · 🔒 = Mozilla premium"
                     : fa(answered) + " از " + fa(entries.size())
-                            + " کشور پاسخ دادند");
+                            + " کشور پاسخ دادند · 🔒 = کشور ویژه موزیلا");
         }
         confirmTv.setText((I18n.EN ? "Confirm  ·  " : "تأیید انتخاب  ·  ")
                 + CountryLatency.name(selected, I18n.EN));
@@ -278,11 +282,16 @@ public class FirefoxCountriesActivity extends Activity {
             d.setBackgroundColor(BORDER);
             listBox.addView(d, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
-            listBox.addView(countryRow(e.code, e.ms, false));
+            listBox.addView(countryRow(e.code, e.ms, false, e.locked));
         }
     }
 
     private View countryRow(final String code, long ms, boolean auto) {
+        return countryRow(code, ms, auto, false);
+    }
+
+    private View countryRow(final String code, long ms, boolean auto,
+                            boolean locked) {
         boolean sel = code.equals(selected);
         LinearLayout cell = row();
         cell.setPadding(dp(14), dp(13), dp(14), dp(13));
@@ -295,7 +304,8 @@ public class FirefoxCountriesActivity extends Activity {
         TextView flag = tv(auto ? "✦" : CountryLatency.flagEmoji(code),
                 20, LILAC, false);
         cell.addView(flag);
-        TextView name = tv(CountryLatency.name(code, I18n.EN),
+        TextView name = tv(CountryLatency.name(code, I18n.EN)
+                + (locked ? (I18n.EN ? "  🔒" : "  🔒") : ""),
                 16, TXT, sel);
         name.setPadding(0, 0, dp(12), 0);
         cell.addView(name, new LinearLayout.LayoutParams(

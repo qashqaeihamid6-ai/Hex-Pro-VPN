@@ -1,3 +1,33 @@
+# Hex Pro VPN 4.2 — all Firefox countries + live protocol on home (2026-12-29)
+
+VersionCode 21, versionName 4.2, minSdk 24. Same package
+(`ir.hamid.xrayvpn`) and signing keystore, installs over 4.1
+preserving data. Output APK: `HamidVPN-Pro-v4.2.apk`.
+Tests: 220/220 JVM.
+
+Changes:
+- Firefox countries: the picker was limited because `locked`
+  countries were filtered out at parse time. Mozilla's list has
+  35 records / 33 countries; only ~6 are free (US, DE, JP, AU,
+  AR, ZA, plus recommended/catch-all) and the rest are premium /
+  default-browser gated ("locked"). v4.2 keeps every country:
+  locked ones show 🔒 and can be selected and tried explicitly
+  (honest error if Mozilla refuses), auto mode tries free
+  servers first and locked only as fallback, quarantined
+  servers are never candidates (their country still lists), and
+  the REC recommended pseudo-country merges into Automatic.
+  All countries are ping-probed in parallel (pool of 10),
+  sorted fastest-first with no-response at the end.
+- Home protocol: when connected (especially via انتخاب هوشمند /
+  Smart choice) the hero subtitle and the engine summary card
+  now name the protocol/engine actually in use (e.g.
+  انتخاب هوشمند · WARP · MASQUE, Psiphon over WARP), updating
+  live every refresh as auto fallback switches engines; while
+  connecting it shows تلاش با <protocol>. Persian and English.
+
+Not yet tested on a real phone; whether Mozilla accepts locked
+countries for a free account is unproven.
+
 # Hex Pro VPN 4.1 — preview home + Firefox tab (2026-12-29)
 
 VersionCode 20, versionName 4.1, minSdk 24. Same package
