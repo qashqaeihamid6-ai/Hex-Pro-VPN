@@ -123,7 +123,7 @@ public class TestMain {
 
         // v2.6 auto fast fallback + per-network memory + WG budgets
         java.util.List<ScanPlan.Stage> autoMasque = ScanPlan.stages("masque","thorough",false,true);
-        check("auto masque fast stage 30s dual no fragment", autoMasque.size()==3 && autoMasque.get(0).timeoutMs==30000 && autoMasque.get(0).extraArgs.contains("--dual") && autoMasque.get(0).extraArgs.contains("--masque-sni") && autoMasque.get(2).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==30000
+        check("auto masque fast stage 60s dual no fragment", autoMasque.size()==3 && autoMasque.get(0).timeoutMs==60000 && autoMasque.get(0).extraArgs.contains("--dual") && autoMasque.get(0).extraArgs.contains("--masque-sni") && autoMasque.get(2).extraArgs.contains("--fragment")); check("auto masque turbo h2", autoMasque.get(0).timeoutMs==60000
             && autoMasque.get(0).extraArgs.contains("turbo")
             && autoMasque.get(0).extraArgs.contains("--h2")
             && !autoMasque.get(0).extraArgs.contains("thorough")
@@ -308,6 +308,35 @@ public class TestMain {
         check("v33 compat waitfor true", Compat.waitFor(new ProcessBuilder("true").start(), 5, java.util.concurrent.TimeUnit.SECONDS));
         check("v33 nonjson describe keeps code", FirefoxAuth.describe("token",406,"non-json").contains("406"));
         check("v33 i18n firefox panel en", I18n.has("هنوز وارد حساب موزیلا نشده‌ای") || I18n.has("هنوز وارد حساب موزیلا نشده ای"));
+        // v3.4 Firefox TLS trust (GlobalSign Root E46 missing on old Android)
+        java.util.List<java.security.cert.X509Certificate> cas = FirefoxTls.bundledCas();
+        check("v34 bundled ca count", cas.size()==2);
+        check("v34 root e46 subject", cas.get(0).getSubjectX500Principal().getName().contains("GlobalSign Root E46"));
+        check("v34 root e46 fingerprint", FirefoxTls.sha256Hex(cas.get(0)).equals("cbb9c44d84b8043e1050ea31a69f514955d7bfd2e2c6b49301019ad61d9f5058"));
+        check("v34 root r46 subject", cas.get(1).getSubjectX500Principal().getName().contains("GlobalSign Root R46"));
+        check("v34 root r46 fingerprint", FirefoxTls.sha256Hex(cas.get(1)).equals("4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9"));
+        check("v34 roots self-signed", cas.get(0).getIssuerX500Principal().equals(cas.get(0).getSubjectX500Principal()) && cas.get(1).getIssuerX500Principal().equals(cas.get(1).getSubjectX500Principal()));
+        boolean chainOk = true;
+        try { cas.get(1).verify(cas.get(1).getPublicKey()); cas.get(0).verify(cas.get(0).getPublicKey()); }
+        catch (Exception e) { chainOk = false; }
+        check("v34 ca chain verifies", chainOk);
+        check("v34 composite tm issuers", FirefoxTls.compositeTrustManager().getAcceptedIssuers().length > 2);
+        check("v34 socket factory", FirefoxTls.socketFactory() != null);
+        // v3.4 bug-list round
+        LinkParser.Parsed slashQ = LinkParser.parse("vless://11111111-2222-3333-4444-555555555555@example.com:443/?security=tls&type=ws#SlashQ");
+        check("v34 link slash-question port", slashQ.port==443);
+        LinkParser.Parsed plus = LinkParser.parse("trojan://pa+ss@example.com:443?security=tls#Plus");
+        check("v34 password plus kept", plus.outbound.getJSONObject("settings").getString("password").contains("+"));
+        LinkParser.Parsed ai = LinkParser.parse("trojan://secret@example.com:443?security=tls&allowInsecure=1#AI");
+        check("v34 allowInsecure not emitted", !ai.outbound.toString().contains("allowInsecure"));
+        String ffCfg = ConfigBuilder.buildSocksChainConfig(18192, true);
+        check("v34 firefox tcp dns", ffCfg.contains("tcp://1.1.1.1") && ffCfg.contains("tcp://8.8.8.8"));
+        check("v34 psiphon failure not progress", !ScanPlan.explainFailure("سایفون","timeout").contains("در حال اتصال سایفون"));
+        java.util.List<ScanPlan.Stage> autoM = ScanPlan.stages("masque","balanced",false,true);
+        boolean timeoutsOk = true; for (ScanPlan.Stage s: autoM) if (s.timeoutMs < 60000) timeoutsOk=false;
+        check("v34 auto masque timeouts >=60s", timeoutsOk);
+        check("v34 i18n unlimited", I18n.has("نامحدود"));
+        check("v34 pingMedian empty -1", NetUtil.pingMedian(1,0)==-1);
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

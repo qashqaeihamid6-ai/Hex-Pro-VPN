@@ -43,10 +43,31 @@ public class NetUtil {
         return c;
     }
 
-    /** Cloudflare trace through the given local SOCKS port (0 = direct). */
+    /**
+     * Cloudflare trace through the given local SOCKS port (0 = direct).
+     * This is the periodic exit check's probe: if the trace hostname
+     * itself is blocked/unreachable, retry once against the 1.1.1.1
+     * literal (same trace payload, valid IP SAN, no local DNS needed)
+     * before reporting failure — a blocked trace host must not mark a
+     * healthy tunnel unverified. Semantics are unchanged: the result
+     * still carries ip/warp, so warp=off leak detection still applies
+     * (unlike a generate_204, which proves reachability only; see
+     * exitReachable204).
+     */
     public static Trace trace(int socksPort, int timeoutMs) throws Exception {
+        try {
+            return traceFrom("https://www.cloudflare.com/cdn-cgi/trace",
+                    socksPort, timeoutMs);
+        } catch (Exception primary) {
+            return traceFrom("https://1.1.1.1/cdn-cgi/trace",
+                    socksPort, Math.min(timeoutMs, 4000));
+        }
+    }
+
+    private static Trace traceFrom(String url, int socksPort, int timeoutMs)
+            throws Exception {
         long t0 = System.nanoTime();
-        HttpURLConnection c = open("https://www.cloudflare.com/cdn-cgi/trace", socksPort, timeoutMs);
+        HttpURLConnection c = open(url, socksPort, timeoutMs);
         Map<String, String> kv = new HashMap<>();
         try (BufferedReader r = new BufferedReader(
                 new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
@@ -66,6 +87,31 @@ public class NetUtil {
         t.pingMs = (System.nanoTime() - t0) / 1000000L;
         if (t.ip.isEmpty()) throw new Exception(I18n.t("trace بدون IP برگشت"));
         return t;
+    }
+
+    /**
+     * Liveness-only fallback for the periodic exit check: HTTPS
+     * generate_204 through the local SOCKS port (domain resolved
+     * inside the tunnel). Returns ping ms, or -1 when no endpoint
+     * answered. A 204 proves the tunnel carries HTTPS; it carries no
+     * exit IP and no warp flag, so it must never by itself promote a
+     * WARP mode to verified or clear a warp=off leak — use it only to
+     * tell "trace host blocked, tunnel alive" from a real outage.
+     */
+    public static long exitReachable204(int socksPort, int timeoutMs) {
+        String[][] hosts = {
+                {"cp.cloudflare.com", "/generate_204"},
+                {"connectivitycheck.gstatic.com", "/generate_204"},
+                {"www.gstatic.com", "/generate_204"}};
+        for (String[] f : hosts) {
+            long t0 = System.nanoTime();
+            String r = httpsGet(0, socksPort, f[0], f[1],
+                    Math.min(timeoutMs, 6000));
+            if (r != null && r.startsWith("HTTP/1.") && r.contains(" 204")) {
+                return Math.max(1L, (System.nanoTime() - t0) / 1000000L);
+            }
+        }
+        return -1;
     }
 
 
@@ -136,6 +182,7 @@ public class NetUtil {
         if (!fallbacks) return null;
         String[][] fallbackHosts = {
                 {"cp.cloudflare.com", "/generate_204"},
+                {"connectivitycheck.gstatic.com", "/generate_204"},
                 {"www.gstatic.com", "/generate_204"}};
         for (String[] f : fallbackHosts) {
             String r = httpsGet(httpPort, socksPort, f[0], f[1],
@@ -194,6 +241,17 @@ public class NetUtil {
                     (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
             javax.net.ssl.SSLSocket tls =
                     (javax.net.ssl.SSLSocket) f.createSocket(raw, host, 443, true);
+            // Hostname verification is NOT automatic on a raw SSLSocket
+            // (unlike HttpsURLConnection): without HTTPS endpoint
+            // identification any CA-signed cert for any name would be
+            // accepted for `host`. Same setup as FirefoxProxy.openTls.
+            javax.net.ssl.SSLParameters params = tls.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            if (!host.matches("[0-9.]+") && !host.contains(":")) {
+                params.setServerNames(java.util.Collections.singletonList(
+                        new javax.net.ssl.SNIHostName(host)));
+            }
+            tls.setSSLParameters(params);
             tls.setSoTimeout(timeoutMs);
             tls.startHandshake();
             OutputStream tout = tls.getOutputStream();
@@ -251,19 +309,28 @@ public class NetUtil {
         return buf;
     }
 
-    /** Median ping of n trace requests, -1 when all fail. */
+    /**
+     * Median ping of n trace requests, -1 when none succeeds.
+     * Failed traces (exception, or a negative pingMs — the
+     * Trace default is -1) are ignored entirely: they must never
+     * enter the sample set as 0/-1 and drag the median to a fake
+     * "0 ms". A successful sub-millisecond trace is reported as
+     * 1 ms, so 0 is never returned.
+     */
     public static long pingMedian(int socksPort, int n) {
+        if (n <= 0) return -1;
         long[] vals = new long[n];
         int ok = 0;
         for (int i = 0; i < n; i++) {
             try {
-                vals[ok++] = trace(socksPort, 8000).pingMs;
+                long ping = trace(socksPort, 8000).pingMs;
+                if (ping >= 0) vals[ok++] = Math.max(1L, ping);
             } catch (Exception ignored) {
             }
         }
         if (ok == 0) return -1;
         java.util.Arrays.sort(vals, 0, ok);
-        return vals[ok / 2];
+        return Math.max(1L, vals[ok / 2]);
     }
 
     public interface Progress {

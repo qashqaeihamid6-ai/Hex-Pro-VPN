@@ -131,7 +131,14 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     private CoreController controller;
     private ParcelFileDescriptor tunInterface;
     private java.lang.Process aetherProcess;
+    // WARP registration process (ensureIdentity), tracked so a user
+    // cancel / generation change can kill it instead of leaving an
+    // orphan registering (and writing identity) after stop.
+    private volatile java.lang.Process registerProcess;
     private FirefoxProxy firefoxProxy;
+    // Serializes Guardian pass refresh: concurrent proxy threads must
+    // not mint/fetch passes in parallel or overwrite each other's.
+    private final Object firefoxPassLock = new Object();
     private volatile FirefoxAuth.Pass firefoxPass;
     private volatile String firefoxAccessToken = "";
     private volatile String firefoxSessionToken = "";
@@ -809,21 +816,37 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                         + ", probe " + srv.probeMs + "ms)");
                 firefoxProxy = new FirefoxProxy(srv, new FirefoxProxy.PassProvider() {
                     public String passToken() throws Exception {
-                        checkCancelled(gen);
-                        long now = System.currentTimeMillis() / 1000;
-                        if (firefoxPass == null || firefoxPass.expiresAtSec - now < 120) {
-                            firefoxAccessToken =
-                                    FirefoxAuth.mintAccessToken(firefoxSessionToken);
-                            firefoxPass = FirefoxAuth.fetchPass(firefoxAccessToken);
-                            firefoxQuota = FirefoxAuth.quotaText(firefoxPass);
-                            logEvent("[firefox:guardian] pass refreshed");
+                        // One refresh at a time: proxy threads race
+                        // here on expiry/401, and parallel mint+fetch
+                        // would overwrite firefoxPass/access token.
+                        // Expiry is re-checked inside the lock, so
+                        // waiters reuse the pass the first thread got.
+                        synchronized (firefoxPassLock) {
+                            checkCancelled(gen);
+                            long now = System.currentTimeMillis() / 1000;
+                            if (firefoxPass == null
+                                    || firefoxPass.expiresAtSec - now < 120) {
+                                firefoxAccessToken =
+                                        FirefoxAuth.mintAccessToken(firefoxSessionToken);
+                                firefoxPass = FirefoxAuth.fetchPass(firefoxAccessToken);
+                                firefoxQuota = FirefoxAuth.quotaText(firefoxPass);
+                                logEvent("[firefox:guardian] pass refreshed");
+                            }
+                            return firefoxPass.token;
                         }
-                        return firefoxPass.token;
                     }
                     public void passRefused(String token) {
                         if (!isCurrent(gen)) return;
-                        logEvent("[firefox:connect] pass refused (401), refreshing");
-                        if (firefoxPass != null) firefoxPass.expiresAtSec = 0;
+                        synchronized (firefoxPassLock) {
+                            // Only expire the pass that was refused;
+                            // a late 401 for an old token must not
+                            // kill a pass another thread just refreshed.
+                            if (firefoxPass != null && token != null
+                                    && token.equals(firefoxPass.token)) {
+                                logEvent("[firefox:connect] pass refused (401), refreshing");
+                                firefoxPass.expiresAtSec = 0;
+                            }
+                        }
                     }
                 });
                 int socks = firefoxProxy.start();
@@ -846,7 +869,9 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                         tunReplaced = true;
                     }
                 }
-                String config = ConfigBuilder.buildSocksChainConfig(socks);
+                // tcpDns: the Firefox proxy rejects UDP, so Xray's
+                // built-in DNS must run over TCP (tcp://1.1.1.1 …).
+                String config = ConfigBuilder.buildSocksChainConfig(socks, true);
                 tunAttempted = true;
                 startTun(gen, config, labelOf("firefox"));
                 engineLabel = labelOf("firefox");
@@ -1054,22 +1079,47 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
                 pb.environment().put("HOME", aetherDir().getAbsolutePath());
                 pb.environment().put("TMPDIR", getCacheDir().getAbsolutePath());
                 java.lang.Process proc = pb.start();
+                synchronized (stateLock) {
+                    // Cancel may have landed while pb.start() ran:
+                    // never register a process for a stale generation.
+                    if (!isCurrent(gen)) {
+                        proc.destroy();
+                        throw new CancelledException();
+                    }
+                    registerProcess = proc;
+                }
                 Thread pump = new Thread(() -> pumpLog(proc, gen, false), "aether-register-log");
                 pump.start();
-                boolean done = Compat.waitFor(proc,
-                        "warp-psiphon".equals(mode) ? 240 : 90, TimeUnit.SECONDS);
-                if (!done) {
-                    proc.destroy(); // destroyForcibly is API 26
-                    Log.w(TAG, "identity registration timed out, attempt " + attempt);
-                } else if (proc.exitValue() == 0
-                        || (identity.exists() && identity.length() > 0)) {
-                    Log.i(TAG, "WARP identity ready for " + mode);
-                    logEvent(I18n.t("کلید WARP آماده شد (") + labelOf(mode) + ")");
-                    return;
-                } else {
-                    Log.w(TAG, "identity registration exit " + proc.exitValue()
-                            + ", attempt " + attempt);
+                try {
+                    boolean done = Compat.waitFor(proc,
+                            "warp-psiphon".equals(mode) ? 240 : 90, TimeUnit.SECONDS);
+                    if (!done) {
+                        proc.destroy(); // destroyForcibly is API 26
+                        Log.w(TAG, "identity registration timed out, attempt " + attempt);
+                    } else if (proc.exitValue() == 0
+                            || (identity.exists() && identity.length() > 0)) {
+                        Log.i(TAG, "WARP identity ready for " + mode);
+                        logEvent(I18n.t("کلید WARP آماده شد (") + labelOf(mode) + ")");
+                        return;
+                    } else {
+                        Log.w(TAG, "identity registration exit " + proc.exitValue()
+                                + ", attempt " + attempt);
+                    }
+                } finally {
+                    // The registration process must never outlive the
+                    // attempt: on cancel the worker interrupt lands in
+                    // Compat.waitFor, and this destroy kills the core
+                    // instead of leaving it registering as an orphan.
+                    // (Destroying an already-exited process is a no-op.
+                    // stopCoresOnlyLocked also destroys registerProcess
+                    // on the stop path, for promptness.)
+                    proc.destroy();
+                    synchronized (stateLock) {
+                        if (registerProcess == proc) registerProcess = null;
+                    }
                 }
+            } catch (CancelledException cancelled) {
+                throw cancelled;
             } catch (Exception e) {
                 Log.w(TAG, "identity registration error: " + e.getMessage());
             }
@@ -1140,15 +1190,34 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
         while (gen == generation && running && !stopRequested) {
             boolean warpOff = false;
             try {
-                NetUtil.Trace t = NetUtil.trace(ConfigBuilder.SOCKS_PORT, 8000);
+                NetUtil.Trace t;
+                try {
+                    t = NetUtil.trace(ConfigBuilder.SOCKS_PORT, 8000);
+                } catch (Exception traceFailed) {
+                    // Trace host blocked/silent is not proof the
+                    // tunnel is down: fall back to probeTunnel,
+                    // whose generate_204 checks prove real HTTPS
+                    // through the SOCKS chain. A warp=off answer
+                    // still rejects below (leak, not a block).
+                    if (gen != generation || !running) return;
+                    t = NetUtil.probeTunnel(engineKey, 0,
+                            ConfigBuilder.SOCKS_PORT, 4000, true);
+                    if (t == null) throw traceFailed;
+                    if ("warp-off".equals(t.verification)) {
+                        warpOff = true;
+                        throw new Exception("warp-off");
+                    }
+                }
                 if (gen != generation || !running) return;
-                if (!NetUtil.traceAccepted(engineKey, t)) {
+                if (!t.ip.isEmpty() && !NetUtil.traceAccepted(engineKey, t)) {
                     warpOff = true;
                     throw new Exception("warp-off");
                 }
                 boolean wasVerified = exitVerified;
-                exitIp = t.ip;
-                exitLoc = t.loc;
+                // generate_204 carries no IP/loc: keep the last
+                // known exit instead of blanking it.
+                if (!t.ip.isEmpty()) exitIp = t.ip;
+                if (!t.loc.isEmpty()) exitLoc = t.loc;
                 pingMs = t.pingMs;
                 if (!exitLoc.isEmpty()) {
                     connectedName = NetUtil.countryFa(exitLoc)
@@ -1320,18 +1389,25 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     }
 
     private void stopAetherOnly() {
+        // Claim the process under stateLock, but destroy/wait OUTSIDE
+        // it: holding the lock for up to 5 s blocked start/stop state
+        // transitions (and anything reading state) behind a dying
+        // core. The caller still waits, so stage sequencing (same
+        // ports reused by the next stage) is unchanged; a newer
+        // stage's process is a different object and is never touched.
+        java.lang.Process proc;
         synchronized (stateLock) {
-            if (aetherProcess != null) {
-                try {
-                    aetherProcess.destroy();
-                    if (!Compat.waitFor(aetherProcess, 3, TimeUnit.SECONDS)) {
-                        aetherProcess.destroy(); // destroyForcibly is API 26
-                        Compat.waitFor(aetherProcess, 2, TimeUnit.SECONDS);
-                    }
-                } catch (Exception ignored) {
-                }
-                aetherProcess = null;
+            proc = aetherProcess;
+            aetherProcess = null;
+        }
+        if (proc == null) return;
+        try {
+            proc.destroy();
+            if (!Compat.waitFor(proc, 3, TimeUnit.SECONDS)) {
+                proc.destroy(); // destroyForcibly is API 26
+                Compat.waitFor(proc, 2, TimeUnit.SECONDS);
             }
+        } catch (Exception ignored) {
         }
     }
 
@@ -1434,8 +1510,18 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
             if (tunInterface == null) {
                 throw new Exception(I18n.t("ساخت رابط VPN انجام نشد"));
             }
-            int tunFd = tunInterface.detachFd();
-            tunInterface = null;
+            // getFd(), NOT detachFd(), and keep the ParcelFileDescriptor:
+            // detachFd() + tunInterface=null left nothing able to close
+            // the TUN, so stop paths' tunInterface.close() was dead code
+            // and the interface relied entirely on the core closing the
+            // fd it was handed. The fd number is lent to Xray for the
+            // loop's lifetime (the v2rayNG pattern); stop paths always
+            // controller.stopLoop() first, then tunInterface.close(),
+            // so the PFD remains the owner that tears the TUN down.
+            // No extra dup() here: a dup handed to the core would keep
+            // the TUN device alive after our close if the core did not
+            // close its copy.
+            int tunFd = tunInterface.getFd();
             controller = Libv2ray.newCoreController(this);
             controller.startLoop(config, tunFd);
         }
@@ -1477,6 +1563,12 @@ public class VpnEngineService extends VpnService implements CoreCallbackHandler 
     /** Caller holds stateLock. keepFirefoxProxy preserves the new
      *  Firefox proxy while the previous engine is torn down. */
     private void stopCoresOnlyLocked(boolean keepFirefoxProxy) {
+        if (registerProcess != null) {
+            // Kill an in-flight WARP registration on cancel/stop.
+            // Destroy only, no wait under stateLock; ensureIdentity's
+            // finally clears the field (identity-checked).
+            try { registerProcess.destroy(); } catch (Exception ignored) {}
+        }
         if (!keepFirefoxProxy && firefoxProxy != null) {
             firefoxProxy.stop();
             firefoxProxy = null;

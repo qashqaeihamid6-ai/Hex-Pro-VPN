@@ -297,10 +297,16 @@ public final class FirefoxProxy {
         try {
             raw.connect(new InetSocketAddress(server.hostname, upPort), 10000);
             raw.setSoTimeout(15000);
-            SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
+            // Composite trust (system roots OR bundled GlobalSign
+            // Root E46): older Android stores lack that root, which
+            // made every *.m1.fastly-masque.net handshake fail with
+            // "Trust anchor not found" (v3.3 field diag). Hostname
+            // verification stays on via HTTPS endpoint identification.
+            SSLSocketFactory f = FirefoxTls.socketFactory();
             SSLSocket tls = (SSLSocket) f.createSocket(raw, server.hostname,
                     upPort, true);
             SSLParameters params = tls.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
             if (!server.hostname.matches("[0-9.]+")
                     && !server.hostname.contains(":")) {
                 params.setServerNames(Collections.singletonList(
@@ -418,6 +424,14 @@ public final class FirefoxProxy {
     private static final class H2Upstream implements Upstream {
         private static final int STREAM_ID = 1;
         private static final int RECV_WINDOW = 1 << 20;
+        /** Hard cap on DATA bytes buffered for the local client.
+         *  With WINDOW_UPDATE sent only after consumption (below) a
+         *  compliant peer can never exceed RECV_WINDOW unacked, so
+         *  this only fires on a peer ignoring flow control: the
+         *  connection is dropped instead of buffering a large
+         *  download into OOM behind a slow/dead local client. */
+        private static final int MAX_QUEUED_BYTES = 4 << 20;
+        private static final int MAX_HEADER_BLOCK = 64 << 10;
         private final Socket tls;
         private final InputStream tlsIn;
         private final OutputStream tlsOut;
@@ -437,6 +451,12 @@ public final class FirefoxProxy {
         private boolean headerEndStream = false;
         private final LinkedBlockingQueue<byte[]> inQueue =
                 new LinkedBlockingQueue<>();
+        /** Bytes in inQueue plus the unconsumed tail of curIn. */
+        private final java.util.concurrent.atomic.AtomicLong queuedBytes =
+                new java.util.concurrent.atomic.AtomicLong();
+        /** Consumed DATA bytes not yet returned as WINDOW_UPDATE. */
+        private final Object creditLock = new Object();
+        private long pendingCredit = 0;
         private byte[] curIn = null;
         private int curPos = 0;
 
@@ -580,16 +600,52 @@ public final class FirefoxProxy {
                 off = 1;
                 end = Math.max(off, payload.length - pad);
             }
+            boolean endStream = (flags & 0x1) != 0;
             if (end > off) {
                 byte[] chunk = new byte[end - off];
                 System.arraycopy(payload, off, chunk, 0, chunk.length);
+                if (queuedBytes.addAndGet(chunk.length) > MAX_QUEUED_BYTES) {
+                    // Peer is ignoring flow control (or the local
+                    // client stopped reading): drop the connection
+                    // rather than grow the queue without bound. The
+                    // reader thread must not block here — it also
+                    // owns PING/SETTINGS/WINDOW_UPDATE for uploads.
+                    if (error.isEmpty()) error = "recv-queue-overflow";
+                    close();
+                    return;
+                }
                 inQueue.offer(chunk);
             }
-            if (payload.length > 0 && (flags & 0x1) == 0) { // replenish windows
-                sendFrame(0x8, 0, STREAM_ID, intPayload(payload.length));
-                sendFrame(0x8, 0, 0, intPayload(payload.length));
+            if (endStream) {
+                inputClosed = true; // END_STREAM; no more credit needed
+            } else {
+                // Flow-control credit is returned only as the local
+                // client actually consumes bytes (inStream.read), so
+                // a fast peer is throttled by RECV_WINDOW instead of
+                // filling memory. Padding is discarded on receipt,
+                // i.e. already consumed, so credit it immediately;
+                // the data portion is credited on read.
+                int padBytes = payload.length - (end - off);
+                if (padBytes > 0) addCredit(padBytes, false);
             }
-            if ((flags & 0x1) != 0) inputClosed = true; // END_STREAM
+        }
+
+        /** Return consumed bytes as stream+connection WINDOW_UPDATE,
+         *  batched: flush at 16 KB or when the queue has drained. */
+        private void addCredit(int consumed, boolean drained) {
+            long flush;
+            synchronized (creditLock) {
+                pendingCredit += consumed;
+                if (!drained && pendingCredit < 16384) return;
+                flush = pendingCredit;
+                pendingCredit = 0;
+            }
+            if (flush <= 0 || closed || inputClosed) return;
+            // WINDOW_UPDATE increment is a 31-bit field; flush is
+            // bounded by RECV_WINDOW in practice, cap defensively.
+            int inc = (int) Math.min(flush, Integer.MAX_VALUE);
+            sendFrame(0x8, 0, STREAM_ID, intPayload(inc));
+            sendFrame(0x8, 0, 0, intPayload(inc));
         }
 
         private void onHeaders(int flags, byte[] payload, boolean continuation) {
@@ -605,6 +661,13 @@ public final class FirefoxProxy {
                 headerEndStream = (flags & 0x1) != 0;
             }
             if (headerBlock == null) headerBlock = new ByteArrayOutputStream();
+            if (headerBlock.size() + Math.max(0, end - off) > MAX_HEADER_BLOCK) {
+                // CONTINUATION flood: never buffer headers unbounded.
+                if (error.isEmpty()) error = "headers-too-large";
+                headerBlock = null;
+                close();
+                return;
+            }
             headerBlock.write(payload, off, Math.max(0, end - off));
             if ((flags & 0x4) == 0) return; // wait for CONTINUATION
             byte[] block = headerBlock.toByteArray();
@@ -677,6 +740,13 @@ public final class FirefoxProxy {
                 int n = Math.min(len, curIn.length - curPos);
                 System.arraycopy(curIn, curPos, b, off, n);
                 curPos += n;
+                queuedBytes.addAndGet(-n);
+                // Bytes are consumed only now: return their flow-
+                // control credit (see onData). Flush immediately
+                // once fully drained so the window reopens fully.
+                if (!inputClosed) {
+                    addCredit(n, curPos >= curIn.length && inQueue.isEmpty());
+                }
                 return n;
             }
         };
@@ -924,6 +994,13 @@ public final class FirefoxProxy {
                     evict();
                 } else if ((b & 0xE0) == 0x20) { // dynamic table size update
                     maxDynamicSize = readInt(5);
+                    // We never advertised a larger SETTINGS_HEADER_
+                    // TABLE_SIZE, so >4096 is a protocol error — and
+                    // honouring it would let repeated HEADERS grow
+                    // the dynamic table without bound.
+                    if (maxDynamicSize > 4096) {
+                        throw new IOException("hpack table too large");
+                    }
                     evict();
                 } else { // literal without / never indexing
                     int nameIdx = readInt(4);

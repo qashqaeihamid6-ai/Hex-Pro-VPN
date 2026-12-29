@@ -48,7 +48,12 @@ public class LinkParser {
     static String decode(String s) {
         if (s == null) return "";
         try {
-            return URLDecoder.decode(s, "UTF-8");
+            // Share links are URIs, not form data: a literal '+' in a
+            // password/uuid/name/query value is a plus, not a space.
+            // URLDecoder implements form encoding and would turn it
+            // into a space, corrupting credentials; protect it first.
+            // Percent-escapes (%20 for space, %2B for plus) still work.
+            return URLDecoder.decode(s.replace("+", "%2B"), "UTF-8");
         } catch (Exception e) {
             return s;
         }
@@ -81,10 +86,21 @@ public class LinkParser {
             userinfo = authority.substring(0, at);
             hostPort = authority.substring(at + 1);
         }
+        // Links like vless://id@host:443/?type=ws (or ...:443/#name)
+        // leave a trailing '/' on the authority once the query and
+        // fragment are stripped; without this the port parses as
+        // "443/" and the whole link is rejected. Any path segment
+        // after host:port is not part of the authority either.
+        int slash = hostPort.indexOf('/');
+        if (slash >= 0) hostPort = hostPort.substring(0, slash);
         String host;
         String portStr;
         if (hostPort.startsWith("[")) {
             int close = hostPort.indexOf(']');
+            if (close < 0 || close + 1 >= hostPort.length()
+                    || hostPort.charAt(close + 1) != ':') {
+                throw new Exception(I18n.t("پورت در لینک نیست"));
+            }
             host = hostPort.substring(1, close);
             portStr = hostPort.substring(close + 2);
         } else {
@@ -93,7 +109,7 @@ public class LinkParser {
             host = hostPort.substring(0, colon);
             portStr = hostPort.substring(colon + 1);
         }
-        return new String[]{userinfo, decode(host), portStr};
+        return new String[]{userinfo, decode(host), portStr.trim()};
     }
 
     static JSONObject streamSettings(Map<String, String> p, String network, String security,
@@ -128,9 +144,12 @@ public class LinkParser {
                 if (spx != null && !spx.isEmpty()) tls.put("spiderX", spx);
                 stream.put("realitySettings", tls);
             } else {
-                if ("1".equals(p.get("allowinsecure")) || "true".equalsIgnoreCase(str(p.get("allowinsecure")))) {
-                    tls.put("allowInsecure", true);
-                }
+                // Current Xray removed tlsSettings.allowInsecure (it
+                // is rejected/ignored in favour of certificate
+                // pinning via pinnedPeerCertSha256), so an
+                // allowInsecure=1 link parameter is deliberately not
+                // forwarded: the certificate is verified normally
+                // instead of silently accepting any certificate.
                 stream.put("tlsSettings", tls);
             }
         }

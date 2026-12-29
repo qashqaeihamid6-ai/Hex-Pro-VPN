@@ -447,5 +447,43 @@ public final class I18n {
         EN_TABLE.put("گزارش تشخیص کپی شد", "Diagnostics report copied");
         EN_TABLE.put("گوشی اجازه‌ی دوربین Hex Pro VPN را فعال کن، یا کانفیگ را ", "camera permission for Hex Pro VPN in phone settings, or ");
         EN_TABLE.put("گوشی: ", "Phone: ");
+        // Entries that were missing (fell back to Persian in EN mode),
+        // plus strings added with the https/dedupe/speed fixes.
+        EN_TABLE.put("نامحدود", "Unlimited");
+        EN_TABLE.put("اتصال توسط کاربر لغو شد", "Connection cancelled by user");
+        EN_TABLE.put("لینک اشتراک باید HTTPS باشد؛ لینک http ناامن پذیرفته نمی‌شود", "Subscription link must be HTTPS; insecure http links are not accepted");
+        EN_TABLE.put("این کانفیگ‌ها قبلاً اضافه شده‌اند", "These configs were already added");
+        EN_TABLE.put(" کانفیگ به‌روزرسانی شد", " config(s) updated");
+        EN_TABLE.put("آخرین تست سرعت", "Last speed test");
+        EN_TABLE.put(" · آخرین تأیید ", " · last verified ");
+        EN_TABLE.put("(کشور انتخابی سروری ندارد؛ همه‌ی کشورها بررسی می‌شوند)", "(the selected country has no server; all countries will be checked)");
+        EN_TABLE.put("VPN فایرفاکس در این منطقه در دسترس نیست", "Firefox VPN is not available in this region");
+        EN_TABLE.put("این حساب موزیلا به VPN فایرفاکس دسترسی ندارد", "This Mozilla account does not have access to Firefox VPN");
+        EN_TABLE.put("بررسی خروجی پاسخ نمی‌دهد؛ وضعیت تأییدنشده شد", "Exit check is not responding; status is now unverified");
+        EN_TABLE.put("بررسی مستقل خروجی پاسخ نداد؛ خروجی تأییدنشده می‌ماند", "Independent exit check did not respond; exit remains unverified");
+        EN_TABLE.put("تونل بالا است ولی خروجی تأیید نشده؛ اتصال موفق ذخیره نشد", "Tunnel is up but exit is not verified; successful connection was not saved");
+        EN_TABLE.put("خروجی Xray تأیید نشد؛ تونل بالا است ولی محافظت‌شده حساب نمی‌شود", "Xray exit was not verified; tunnel is up but does not count as protected");
+        EN_TABLE.put("خروجی تأیید شد؛ اتصال محافظت‌شده است", "Exit verified; connection is protected");
+        EN_TABLE.put("سهمیه‌ی ماهانه‌ی فایرفاکس (۵۰ گیگ) تمام شده", "Firefox monthly quota (50 GB) is used up");
+        EN_TABLE.put("فایرفاکس وصل نشد؛ اتصال قبلی برقرار ماند: ", "Firefox did not connect; previous connection kept: ");
+        EN_TABLE.put("متصل است؛ خروجی تأیید نشده — در حال بررسی", "Connected; exit not verified — checking");
+        EN_TABLE.put("مسیر کنترل موزیلا از موتور قبلی (SOCKS محلی) می‌گذرد", "Mozilla control route goes through the previous engine (local SOCKS)");
+        EN_TABLE.put("مسیر کنترل موزیلا مستقیم است؛ موتور قبلی روشن نیست", "Mozilla control route is direct; previous engine is not running");
+        EN_TABLE.put("موتور قبلی تا تأیید خروجی فایرفاکس روشن می‌ماند", "Previous engine stays on until the Firefox exit is verified");
+        EN_TABLE.put("موزیلا درخواست را رد کرد؛ شبکه را عوض کن یا دوباره تلاش کن", "Mozilla rejected the request; change network or try again");
+        EN_TABLE.put("ورود موزیلا رد شد؛ دوباره وارد شو", "Mozilla sign-in was rejected; sign in again");
+        EN_TABLE.put("پاسخ غیر JSON از موزیلا", "Non-JSON response from Mozilla");
+        EN_TABLE.put("پروب SNI جوابی نداد؛ اسکن معمول ادامه دارد", "SNI probe got no answer; normal scan continues");
+        // Keys below use a real newline escape; the older entries
+        // with a literal backslash-n never matched the code strings.
+        EN_TABLE.put("برای شروع، کد QR را اسکن کن\nیا لینک اشتراکت را اضافه کن.", "To start, scan a QR code\nor add your subscription link.");
+        EN_TABLE.put("UAC SNI Spoofer for Android گرفته شده (AGPL-3.0):\n", "taken from UAC SNI Spoofer for Android (AGPL-3.0):\n");
+        EN_TABLE.put("generate_204 با الهام از پروژه‌ی LML VPN گرفته شده (GPL-3.0):\n", "generate_204 inspired by the LML VPN project (GPL-3.0):\n");
+        EN_TABLE.put("از آن پروژه کدی برداشته نشده؛ فقط ایده‌ی روش اتصال است.\n\n", "No code was taken from that project; only the connection idea.\n\n");
+        EN_TABLE.put("خواندن QR با کتابخانه‌ی ZXing (Apache-2.0):\n", "QR reading with the ZXing library (Apache-2.0):\n");
+        EN_TABLE.put("سورس Aether از همان نشانی در دسترس است.\n", "The Aether source is available at the same address.\n");
+        EN_TABLE.put("هسته‌ی Aether v2.5.0 از CluvexStudio (AGPL-3.0):\n", "Aether core v2.5.0 by CluvexStudio (AGPL-3.0):\n");
+        EN_TABLE.put("هسته‌ی Xray از AndroidLibXrayLite (MPL-2.0):\n", "Xray core from AndroidLibXrayLite (MPL-2.0):\n");
+        EN_TABLE.put("همراه باینری رسمی Aether:\n", "bundled with the official Aether binary:\n");
     }
 }

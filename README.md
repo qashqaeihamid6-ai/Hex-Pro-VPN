@@ -1,3 +1,64 @@
+# Hex Pro VPN 3.4 — bug-list round (2026-12-29, rebuilt same version)
+
+VersionCode 18 / versionName 3.4 unchanged. Owner bug list fixed:
+TLS hostname verification (NetUtil + FirefoxProxy), TUN fd close
+(getFd), Firefox TCP DNS, Psiphon failure message, auto MASQUE
+stage timeouts 60/60/75s, watchdog generate_204 fallback, cancel
+kills WARP registration, H2 flow-control/backpressure + queue cap,
+passToken lock, link parsing (/?, + in password, names with spaces,
+allowInsecure removed), HTTPS-only subscriptions + dedupe,
+QR camera onResume, notification permission (Android 13+),
+pingMedian ignores failures, one-shot full-scan retry, speed-test
+consistency, English strings, stopAetherOnly off-lock wait,
+SOCKS bound to 127.0.0.1 (auth deferred: all local clients are
+no-auth), Firefox login navigation/bridge confined to Mozilla.
+Tests: 199/199 JVM.
+
+## نسخه ۳.۴ — دور اصلاح باگ‌ها
+
+همان نسخه‌ی ۳.۴ با اصلاح فهرست باگ‌های مالک: بررسی نام میزبان
+TLS، بسته‌شدن رابط VPN، DNS روی TCP برای فایرفاکس، پیام خطای
+سایفون، مهلت بیشتر مراحل MASQUE، لغو ثبت وارپ، حافظه‌ی H2،
+قفل توکن، اصلاح پارس لینک‌ها، اشتراک فقط HTTPS و بدون تکراری،
+دوربین QR، مجوز اعلان، پینگ درست و رشته‌های انگلیسی.
+
+# Hex Pro VPN 3.4 — Firefox TLS trust fix (2026-12-29)
+
+VersionCode 18, versionName 3.4, minSdk 24 kept. Same package
+(`ir.hamid.xrayvpn`) and signing keystore, installs over 3.3
+preserving data. Output APK: `HamidVPN-Pro-v3.4.apk`.
+
+Changes:
+- Firefox data-plane TLS: composite trust manager (system roots OR
+  bundled GlobalSign roots E46 + R46). Field
+  diag on Android 10 showed login/token/Guardian OK and probe 8/8,
+  then H2+H1 CONNECT failing with "Trust anchor not found" on
+  *.m1.fastly-masque.net:2499 — that leaf chains to the new
+  GlobalSign Root E46, absent from older Android stores (present
+  in Mozilla NSS, which is why Firefox itself connects). Bundled
+  certs are GlobalSign's public CA certs (AIA issuer of the leaf,
+  CT-verified). Not trust-all: chain/expiry validation plus HTTPS
+  endpoint identification (hostname verification) now explicitly
+  enabled in FirefoxProxy.
+
+Unproven until device retest: Firefox CONNECT completing on the
+tester's mobile data with the bundled trust anchor.
+
+## نسخه ۳.۴ — فارسی
+
+نسخه ۳.۴ (versionCode 18)، حداقل اندروید همچنان ۲۴. پکیج و
+کلید امضا همان قبلی است و روی ۳.۳ نصب می‌شود. فایل خروجی:
+`HamidVPN-Pro-v3.4.apk`.
+
+- اصلاح اعتماد TLS فایرفاکس: گواهی سرورهای Fastly به ریشه‌ی
+  جدید GlobalSign Root E46 وصل است که در اندرویدهای قدیمی
+  نیست و باعث خطای «Trust anchor not found» می‌شد. حالا این
+  ریشه داخل اپ هست و کنار ریشه‌های سیستم استفاده می‌شود؛
+  بررسی نام میزبان هم فعال است (trust-all نیست).
+
+تا تست دوباره روی گوشی، وصل‌شدن کامل فایرفاکس روی اینترنت
+موبایل هنوز اثبات نشده است.
+
 # Hex Pro VPN 3.3 — issue fixes + Firefox/race hardening (2026-12-29)
 
 VersionCode 17, versionName 3.3, minSdk 24 kept. Same package
@@ -628,7 +689,7 @@ from `../vpn-app-xray/android-sdk`, Xray classes/native libs from
 `../vpn-app-xray/xray`, Aether binaries from `./cores`. Toolchain
 paths can be overridden via `TOOLCHAIN`, `JAVA_HOME`, `BUILD_TOOLS`,
 `ANDROID_JAR`, `XRAY_DIR`, `KEYSTORE` and `OUTPUT_APK` environment
-variables. Output: `~/workspace/your_files/HamidVPN-Pro-v3.3.apk`.
+variables. Output: `~/workspace/your_files/HamidVPN-Pro-v3.4.apk`.
 
 ## Tests done
 

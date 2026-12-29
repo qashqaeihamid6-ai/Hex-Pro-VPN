@@ -357,7 +357,7 @@ public final class ScanPlan {
                     // early-stop scan, core-default firewall noize, NO
                     // fragmentation. Fragment+gfw stays as fallback.
                     all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
-                            45000, "--scan", "turbo", quick, "--h2", "--dual",
+                            60000, "--scan", "turbo", quick, "--h2", "--dual",
                             "--noize", "firewall",
                             "--masque-sni", SniProbe.sniListArg(),
                             "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
@@ -377,15 +377,20 @@ public final class ScanPlan {
                 default: // masque v3.1 SNI-first (arman idea): default
                     // SNI gets cut ~20s in on Irancell; alternate names
                     // tunnel in 2-9s. Comma list: core picks per gateway.
+                    // Budgets must exceed the core's 45 s turbo scan
+                    // deadline (scanDeadlineMs) plus validation time:
+                    // the old 30/30/45 s caps killed stages before a
+                    // candidate selected at the deadline could verify.
+                    // Zero-candidate scans still end a stage at once.
                     all.add(new Stage(I18n.t("MASQUE با SNI جایگزین (مسیر سریع)"),
-                            30000, "--scan", "turbo", quick,
+                            60000, "--scan", "turbo", quick,
                             "--h2", "--dual", "--noize", "firewall",
                             "--masque-sni", SniProbe.sniListArg()));
                     all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
-                            30000, "--scan", "turbo", "--no-quick-reconnect",
+                            60000, "--scan", "turbo", "--no-quick-reconnect",
                             "--h2", "--dual", "--noize", "firewall"));
                     all.add(new Stage(I18n.t("MASQUE روی HTTP/2 با فرگمنت و اسکن سریع"),
-                            45000, "--scan", "turbo", "--no-quick-reconnect",
+                            75000, "--scan", "turbo", "--no-quick-reconnect",
                             "--fragment", "--fragment-size", "100-200",
                             "--fragment-delay", "1-3",
                             "--h2", "--dual", "--noize", "gfw"));
@@ -437,7 +442,7 @@ public final class ScanPlan {
                 // Psiphon carried inside it.
                 String first = quickScan(userScan, "balanced");
                 all.add(new Stage(I18n.t("سایفون روی وارپ — مسیر سریع HTTP/2 (IPv4+IPv6)"),
-                        45000, "--scan", "turbo", quick, "--h2", "--dual",
+                        60000, "--scan", "turbo", quick, "--h2", "--dual",
                         "--noize", "firewall",
                         "--masque-sni", SniProbe.sniListArg(),
                         "--psiphon-cdn-sets", PsiphonConfig.CDN_SETS));
@@ -470,11 +475,11 @@ public final class ScanPlan {
                 // sweep over both IP families.
                 String second = quickScan(userScan, "balanced");
                 all.add(new Stage(I18n.t("MASQUE با SNI جایگزین (مسیر سریع)"),
-                        45000, "--scan", "turbo", quick,
+                        60000, "--scan", "turbo", quick,
                         "--h2", "--dual", "--noize", "firewall",
                         "--masque-sni", SniProbe.sniListArg()));
                 all.add(new Stage(I18n.t("MASQUE مسیر سریع HTTP/2 (IPv4+IPv6) با اسکن سریع"),
-                        45000, "--scan", "turbo", "--no-quick-reconnect",
+                        60000, "--scan", "turbo", "--no-quick-reconnect",
                         "--h2", "--dual", "--noize", "firewall"));
                 all.add(new Stage(I18n.t("MASQUE روی HTTP/2 (TCP 443) با فرگمنت و اسکن سریع"),
                         90000, "--scan", "turbo", "--no-quick-reconnect",
@@ -556,13 +561,10 @@ public final class ScanPlan {
             return I18n.t("پورت محلی هسته درگیر بود؛ نسخه‌ی جدید پورت آزاد انتخاب می‌کند. ")
                     + I18n.t("اپ‌های VPN دیگر را ببند و دوباره تلاش کن.");
         }
-        if (l.contains("psiphon")) {
-            if (l.contains("tunnel") && (l.contains("established")
-                    || l.contains("ready") || l.contains("connected"))) {
-                return I18n.t("تونل سایفون برقرار شد؛ بررسی خروجی…");
-            }
-            return I18n.t("در حال اتصال سایفون…");
-        }
+        // No bare "psiphon" catch-all here: this is the failure path,
+        // so progress text ("connecting…") must never be returned as
+        // the error. Psiphon failures fall through to the specific
+        // guidance below (missing binary / network / region).
         if (l.contains("register") || l.contains("provision") || l.contains("enroll")
                 || l.contains("api.cloudflare") || l.contains("cloudflareclient")) {
             return I18n.t("ساخت کلید و ثبت دستگاه WARP کامل نشد؛ مسیر رسیدن به سرور ثبت ")

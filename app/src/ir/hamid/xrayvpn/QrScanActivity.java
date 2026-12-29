@@ -67,6 +67,10 @@ public class QrScanActivity extends Activity {
     private Handler handler;
     private volatile boolean decoding = false;
     private volatile boolean done = false;
+    // True from openCamera() until closeCamera()/error, so the
+    // onCreate + onResume pair (and the permission-dialog return)
+    // cannot open the camera twice.
+    private boolean cameraActive = false;
     private Surface previewSurface;
     private boolean torchOn = false;
     private IconView torchIcon;
@@ -290,6 +294,9 @@ public class QrScanActivity extends Activity {
     }
 
     private void openCamera() {
+        if (cameraActive || done) return;
+        cameraActive = true;
+        decoding = false;
         thread = new HandlerThread("qr-camera");
         thread.start();
         handler = new Handler(thread.getLooper());
@@ -308,6 +315,7 @@ public class QrScanActivity extends Activity {
                 cameraId = cm.getCameraIdList()[0];
             }
             if (cameraId == null) {
+                cameraActive = false;
                 statusTv.setText(I18n.t("دوربینی روی این گوشی پیدا نشد."));
                 return;
             }
@@ -320,14 +328,19 @@ public class QrScanActivity extends Activity {
                 }
                 @Override public void onDisconnected(CameraDevice device) {
                     device.close();
+                    if (camera == device) camera = null;
+                    cameraActive = false;
                 }
                 @Override public void onError(CameraDevice device, int error) {
                     device.close();
+                    if (camera == device) camera = null;
+                    cameraActive = false;
                     runOnUiThread(() -> statusTv.setText(
                             I18n.t("دوربین باز نشد؛ دوباره تلاش کن.")));
                 }
             }, handler);
         } catch (CameraAccessException | SecurityException e) {
+            cameraActive = false;
             statusTv.setText(I18n.t("دسترسی به دوربین ممکن نشد؛ اجازه‌ی دوربین را بررسی کن."));
         }
     }
@@ -438,12 +451,32 @@ public class QrScanActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // onPause() closed the camera; reopen it on return (app
+        // switch, screen off/on, permission dialog) instead of
+        // leaving a dead preview. openCamera() is guarded, so the
+        // initial onCreate -> onResume pair does not double-open,
+        // and without permission we do not re-request here (that
+        // would loop the dialog); onCreate already asked.
+        if (!done && !cameraActive
+                && checkSelfPermission(Manifest.permission.CAMERA)
+                        == PackageManager.PERMISSION_GRANTED) {
+            statusTv.setText(I18n.t("کد QR کانفیگ را داخل کادر بگیر"));
+            startPreviewWhenReady();
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         closeCamera();
     }
 
     private void closeCamera() {
+        cameraActive = false;
+        decoding = false;
+        previewSurface = null;
         try {
             if (session != null) session.close();
         } catch (Exception ignored) {

@@ -1,5 +1,6 @@
 package ir.hamid.xrayvpn;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.ClipData;
@@ -7,6 +8,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -41,9 +43,11 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import libv2ray.Libv2ray;
 
@@ -60,6 +64,7 @@ public class MainActivity extends Activity {
     private static final int REQ_VPN = 10;
     private static final int REQ_QR = 11;
     private static final int REQ_FIREFOX = 12;
+    private static final int REQ_NOTIFICATIONS = 13;
     static final String COPYRIGHT = "© Hamid Qashqaei";
 
     // v2.7 violet-glass design system
@@ -118,6 +123,12 @@ public class MainActivity extends Activity {
     private LinearLayout enginesPage;
     private View firefoxPanelView;
     private boolean pendingRescan, pendingNewKey;
+    // One-shot scan-mode override for "retry with full scan": used
+    // for that single connection only, never written to prefs, so
+    // the user's saved scan mode is unchanged afterwards.
+    private String pendingScanOverride;
+    // Home speed row, kept so a finished test updates its label.
+    private TextView homeSpeedLabelTv;
 
     private SharedPreferences prefs() {
         return getSharedPreferences("hamid_vpn_pro", MODE_PRIVATE);
@@ -201,7 +212,24 @@ public class MainActivity extends Activity {
         root.addView(column, match());
         setContentView(root);
         showTab(0);
+        requestNotificationPermissionIfNeeded();
         // Ticker starts in onStart (issue 15).
+    }
+
+    /**
+     * Android 13+ (API 33) needs a runtime grant for the VPN
+     * foreground-service notification; without it the notification
+     * is silently hidden. Older versions grant it at install.
+     * Declared as POST_NOTIFICATIONS in the manifest.
+     */
+    private void requestNotificationPermissionIfNeeded() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_NOTIFICATIONS);
+        }
     }
 
     @Override
@@ -756,8 +784,9 @@ public class MainActivity extends Activity {
         LinearLayout retry = primaryButton("تلاش مجدد با اسکن کامل", -1);
         ((LinearLayout.LayoutParams) retry.getLayoutParams()).setMargins(0, dp(12), 0, 0);
         retry.setOnClickListener(v -> {
-            prefs().edit().putString("scan", "thorough").apply();
-            startConnect(engine(), true, false);
+            // Full scan for this retry only; do not overwrite the
+            // user's saved scan mode in prefs.
+            startConnect(engine(), true, false, "thorough");
         });
         errorCard.addView(retry);
         LinearLayout logShort = outlineButton("مشاهده‌ی لاگ و تشخیص خودکار", -1);
@@ -792,9 +821,9 @@ public class MainActivity extends Activity {
         speedRow.setPadding(dp(16), dp(12), dp(16), dp(6));
         IconView gaugeIcon = new IconView(this, IconView.GAUGE, MUTED);
         speedRow.addView(gaugeIcon, new LinearLayout.LayoutParams(dp(20), dp(20)));
-        TextView speedLabel = tv("تست سرعت مسیر فعلی", 13, MUTED, false);
-        speedLabel.setPadding(0, 0, dp(8), 0);
-        speedRow.addView(speedLabel);
+        homeSpeedLabelTv = tv(homeSpeedLabelText(), 13, MUTED, false);
+        homeSpeedLabelTv.setPadding(0, 0, dp(8), 0);
+        speedRow.addView(homeSpeedLabelTv);
         IconView speedChev = new IconView(this, chevFwd(), FAINT);
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(dp(16), dp(16));
         scLp.setMargins(0, 0, dp(4), 0);
@@ -1631,6 +1660,19 @@ public class MainActivity extends Activity {
     private TextView speedBtnLabel;
     private boolean speedRunning = false;
     private boolean speedDone = false;
+    // Last measured values (-1 = none yet), kept across tab
+    // switches so rebuilding the speed/home tabs shows the same
+    // result instead of resetting the gauge/stats to zero while
+    // the pill still says "completed".
+    private double lastDownMbps = -1, lastUpMbps = -1;
+    private long lastPingMs = -1;
+
+    private String homeSpeedLabelText() {
+        String base = I18n.t("تست سرعت مسیر فعلی");
+        if (!speedDone || lastDownMbps < 0) return base;
+        return base + " · ↓ " + faNum(Math.round(lastDownMbps * 10) / 10.0)
+                + " Mbps";
+    }
 
     private View speedTab() {
         LinearLayout page = new LinearLayout(this);
@@ -1650,6 +1692,7 @@ public class MainActivity extends Activity {
         FrameLayout gaugeBox = new FrameLayout(this);
         gaugeBox.setLayoutDirection(dir());
         gaugeView = new UiViews.GaugeView(this);
+        if (lastDownMbps >= 0) gaugeView.setValue(lastDownMbps);
         gaugeBox.addView(gaugeView, match());
         LinearLayout gaugeCenter = new LinearLayout(this);
         gaugeCenter.setOrientation(LinearLayout.VERTICAL);
@@ -1663,7 +1706,9 @@ public class MainActivity extends Activity {
         gaugeLabelTv.setPadding(0, 0, dp(6), 0);
         gaugeLabelRow.addView(gaugeLabelTv);
         gaugeCenter.addView(gaugeLabelRow);
-        gaugeValueTv = tv("0", 56, TXT, true);
+        gaugeValueTv = tv(lastDownMbps >= 0
+                ? faNum(Math.round(lastDownMbps * 10) / 10.0) : "0",
+                56, TXT, true);
         gaugeValueTv.setGravity(Gravity.CENTER);
         gaugeValueTv.setTextDirection(View.TEXT_DIRECTION_LTR);
         gaugeCenter.addView(gaugeValueTv);
@@ -1691,6 +1736,13 @@ public class MainActivity extends Activity {
         View sd2 = statDivider();
         statsRow.addView(sd2);
         statPingTv = statCell(statsRow, "پینگ", IconView.PING, BLUE, "ms");
+        if (lastDownMbps >= 0) {
+            statDownTv.setText(faNum(Math.round(lastDownMbps * 10) / 10.0));
+        }
+        if (lastUpMbps >= 0) {
+            statUpTv.setText(faNum(Math.round(lastUpMbps * 10) / 10.0));
+        }
+        if (lastPingMs >= 0) statPingTv.setText(faNum(lastPingMs));
         stats.addView(statsRow);
         page.addView(stats);
 
@@ -1730,7 +1782,7 @@ public class MainActivity extends Activity {
         note.setPadding(dp(16), dp(8), dp(16), dp(2));
         IconView clock = new IconView(this, IconView.CLOCK, MUTED);
         note.addView(clock, new LinearLayout.LayoutParams(dp(16), dp(16)));
-        speedNoteTv = tv(speedDone ? "آخرین تست، همین حالا"
+        speedNoteTv = tv(speedDone ? "آخرین تست سرعت"
                 : "زمان تست به سرعت اتصال بستگی دارد.", 12, MUTED, false);
         speedNoteTv.setPadding(0, 0, dp(7), 0);
         note.addView(speedNoteTv);
@@ -1787,12 +1839,14 @@ public class MainActivity extends Activity {
             try {
                 long ping = NetUtil.pingMedian(socks, 3);
                 runOnUiThread(() -> {
+                    lastPingMs = ping;
                     if (statPingTv != null) {
                         statPingTv.setText(ping < 0 ? "—" : faNum(ping));
                     }
                 });
                 double down = NetUtil.downloadMbps(socks, mbps ->
                         runOnUiThread(() -> {
+                            lastDownMbps = mbps;
                             if (gaugeView != null) gaugeView.setValue(mbps);
                             if (gaugeValueTv != null) {
                                 gaugeValueTv.setText(faNum(
@@ -1804,6 +1858,7 @@ public class MainActivity extends Activity {
                             }
                         }));
                 runOnUiThread(() -> {
+                    lastDownMbps = down;
                     if (gaugeView != null) gaugeView.setValue(down);
                     if (gaugeValueTv != null) {
                         gaugeValueTv.setText(faNum(Math.round(down * 10) / 10.0));
@@ -1815,6 +1870,7 @@ public class MainActivity extends Activity {
                 });
                 double up = NetUtil.uploadMbps(socks, mbps ->
                         runOnUiThread(() -> {
+                            lastUpMbps = mbps;
                             if (gaugeView != null) gaugeView.setValue(mbps);
                             if (gaugeValueTv != null) {
                                 gaugeValueTv.setText(faNum(
@@ -1826,6 +1882,8 @@ public class MainActivity extends Activity {
                             }
                         }));
                 runOnUiThread(() -> {
+                    lastUpMbps = up;
+                    lastDownMbps = down;
                     if (statUpTv != null) {
                         statUpTv.setText(faNum(Math.round(up * 10) / 10.0));
                     }
@@ -1848,7 +1906,10 @@ public class MainActivity extends Activity {
                         speedBtnLabel.setText(speedDone ? I18n.t("تست دوباره") : I18n.t("شروع تست سرعت"));
                     }
                     if (speedNoteTv != null && speedDone) {
-                        speedNoteTv.setText(I18n.t("آخرین تست، همین حالا"));
+                        speedNoteTv.setText(I18n.t("آخرین تست سرعت"));
+                    }
+                    if (homeSpeedLabelTv != null) {
+                        homeSpeedLabelTv.setText(homeSpeedLabelText());
                     }
                 });
             }
@@ -2378,7 +2439,16 @@ public class MainActivity extends Activity {
     private void importText(String text) {
         if (text == null || text.trim().isEmpty()) return;
         String trimmed = text.trim();
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        String lower = trimmed.toLowerCase(Locale.US);
+        if (lower.startsWith("http://")) {
+            // Subscription links carry server credentials; fetching
+            // them over cleartext http would expose/replace them in
+            // transit. Reject and ask for the https link instead
+            // (the manifest also sets usesCleartextTraffic=false).
+            toast("لینک اشتراک باید HTTPS باشد؛ لینک http ناامن پذیرفته نمی‌شود");
+            return;
+        }
+        if (lower.startsWith("https://")) {
             toast("در حال گرفتن لینک اشتراک…");
             new Thread(() -> {
                 try {
@@ -2427,24 +2497,66 @@ public class MainActivity extends Activity {
 
     private void addLinks(String text) {
         int added = 0;
+        int updated = 0;
+        int duplicates = 0;
         String firstAddedLink = null;
-        for (String line : text.split("\\s+")) {
+        // Split line-by-line, never on all whitespace: a profile
+        // name after '#' may contain spaces ("#My Server 1") and
+        // \s+ would truncate the link at the first space. As a
+        // concession to space-separated pastes, a new share-link
+        // scheme preceded by whitespace also starts a new entry.
+        String normalized = text.replaceAll(
+                "(?i)\\s+(?=(?:vless|vmess|trojan|ss|socks)://)", "\n");
+        // Dedupe by exact link, against existing profiles and
+        // within this batch, so re-importing a subscription does
+        // not pile up copies. A known link only refreshes its name.
+        Map<String, Profile> byLink = new HashMap<>();
+        for (Profile p : profiles) {
+            if (p.link != null && !byLink.containsKey(p.link)) {
+                byLink.put(p.link, p);
+            }
+        }
+        Set<String> seenInBatch = new HashSet<>();
+        for (String line : normalized.split("\\r?\\n")) {
             String link = line.trim();
             if (!LinkParser.isShareLink(link)) continue;
+            if (!seenInBatch.add(link)) {
+                duplicates++;
+                continue;
+            }
             try {
                 LinkParser.Parsed parsed = LinkParser.parse(link);
+                Profile existing = byLink.get(link);
+                if (existing != null) {
+                    duplicates++;
+                    if (parsed.name != null
+                            && !parsed.name.equals(existing.name)) {
+                        existing.name = parsed.name;
+                        updated++;
+                    }
+                    continue;
+                }
+                Profile profile = new Profile(parsed.name, link, -1);
+                profiles.add(profile);
+                byLink.put(link, profile);
                 if (firstAddedLink == null) firstAddedLink = link;
-                profiles.add(new Profile(parsed.name, link, -1));
                 added++;
             } catch (Exception ignored) {
             }
         }
-        if (added > 0) {
+        if (added > 0 || updated > 0) {
             Store.save(this, profiles);
             if (firstAddedLink != null) {
                 Store.setSelectedLink(this, firstAddedLink);
             }
-            toast(faNum(added) + I18n.t(" کانفیگ اضافه و انتخاب شد"));
+            if (added > 0) {
+                toast(faNum(added) + I18n.t(" کانفیگ اضافه و انتخاب شد"));
+            } else {
+                toast(faNum(updated) + I18n.t(" کانفیگ به‌روزرسانی شد"));
+            }
+            if (tab == 4) showTab(4);
+        } else if (duplicates > 0) {
+            toast("این کانفیگ‌ها قبلاً اضافه شده‌اند");
             if (tab == 4) showTab(4);
         } else {
             toast("کانفیگ معتبری پیدا نشد");
@@ -2452,6 +2564,14 @@ public class MainActivity extends Activity {
     }
 
     private String fetch(String urlStr) throws Exception {
+        // Defence in depth: only https subscriptions are fetched,
+        // whatever the caller passed. (HttpURLConnection also does
+        // not follow redirects across protocols, so an https link
+        // cannot silently downgrade to http.)
+        if (!urlStr.trim().toLowerCase(Locale.US).startsWith("https://")) {
+            throw new Exception(I18n.t(
+                    "لینک اشتراک باید HTTPS باشد؛ لینک http ناامن پذیرفته نمی‌شود"));
+        }
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setConnectTimeout(15000);
         conn.setReadTimeout(20000);
@@ -2848,9 +2968,15 @@ public class MainActivity extends Activity {
     }
 
     private void startConnect(String engineKey, boolean rescan, boolean newKey) {
+        startConnect(engineKey, rescan, newKey, null);
+    }
+
+    private void startConnect(String engineKey, boolean rescan, boolean newKey,
+                              String scanOverride) {
         pendingEngine = engineKey;
         pendingRescan = rescan;
         pendingNewKey = newKey;
+        pendingScanOverride = scanOverride;
         Intent prepare = VpnService.prepare(this);
         if (prepare != null) {
             startActivityForResult(prepare, REQ_VPN);
@@ -2869,6 +2995,7 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_VPN && resultCode == RESULT_OK) {
             launchService();
         } else if (requestCode == REQ_VPN) {
+            pendingScanOverride = null;
             toast("اجازه‌ی VPN داده نشد");
         }
     }
@@ -2877,7 +3004,9 @@ public class MainActivity extends Activity {
         Intent i = new Intent(this, VpnEngineService.class);
         i.setAction(VpnEngineService.ACTION_START);
         i.putExtra(VpnEngineService.EXTRA_ENGINE, pendingEngine);
-        i.putExtra(VpnEngineService.EXTRA_SCAN, scanMode());
+        i.putExtra(VpnEngineService.EXTRA_SCAN,
+                pendingScanOverride != null ? pendingScanOverride : scanMode());
+        pendingScanOverride = null; // one-shot; saved mode untouched
         i.putExtra(VpnEngineService.EXTRA_RESCAN, pendingRescan);
         i.putExtra(VpnEngineService.EXTRA_NEW_KEY, pendingNewKey);
         i.putExtra(VpnEngineService.EXTRA_PSIPHON_REGION,

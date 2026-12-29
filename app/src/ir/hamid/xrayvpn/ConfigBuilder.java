@@ -22,6 +22,17 @@ public class ConfigBuilder {
      * core). This is how WARP / MASQUE / gool traffic reaches the TUN.
      */
     public static String buildSocksChainConfig(int socksPort) throws Exception {
+        return buildSocksChainConfig(socksPort, false);
+    }
+
+    /**
+     * SOCKS-chain config; tcpDns forces Xray's built-in DNS onto TCP
+     * (tcp://…) instead of UDP. Required for the Firefox engine: its
+     * proxy rejects UDP, so plain UDP DNS servers would never answer
+     * and every lookup through the TUN would time out.
+     */
+    public static String buildSocksChainConfig(int socksPort, boolean tcpDns)
+            throws Exception {
         JSONObject out = new JSONObject();
         out.put("tag", "proxy");
         out.put("protocol", "socks");
@@ -33,7 +44,7 @@ public class ConfigBuilder {
         settings.put("address", "127.0.0.1");
         settings.put("port", socksPort);
         out.put("settings", settings);
-        return build(out, true).toString();
+        return build(out, true, tcpDns).toString();
     }
 
     /** Config without TUN, used only to measure the outbound delay. */
@@ -41,7 +52,13 @@ public class ConfigBuilder {
         return build(proxyOutbound, false).toString();
     }
 
-    private static JSONObject build(JSONObject proxyOutbound, boolean withTun) throws Exception {
+    private static JSONObject build(JSONObject proxyOutbound, boolean withTun)
+            throws Exception {
+        return build(proxyOutbound, withTun, false);
+    }
+
+    private static JSONObject build(JSONObject proxyOutbound, boolean withTun,
+                                    boolean tcpDns) throws Exception {
         JSONObject root = new JSONObject();
 
         JSONObject log = new JSONObject();
@@ -50,8 +67,10 @@ public class ConfigBuilder {
 
         JSONObject dns = new JSONObject();
         JSONArray dnsServers = new JSONArray();
-        dnsServers.put("1.1.1.1");
-        dnsServers.put("8.8.8.8");
+        // tcp://… = DNS over TCP through the proxy outbound; needed
+        // when the chained proxy (Firefox) rejects UDP outright.
+        dnsServers.put(tcpDns ? "tcp://1.1.1.1" : "1.1.1.1");
+        dnsServers.put(tcpDns ? "tcp://8.8.8.8" : "8.8.8.8");
         dns.put("servers", dnsServers);
         dns.put("queryStrategy", "UseIP");
         root.put("dns", dns);
@@ -70,6 +89,13 @@ public class ConfigBuilder {
         }
         JSONObject socks = new JSONObject();
         socks.put("tag", "socks");
+        // Loopback-only bind: the SOCKS inbound is never reachable
+        // from the LAN/Wi-Fi. Auth stays "noauth" on purpose: every
+        // client of this port (NetUtil probes, Firefox control-plane,
+        // UI checks — other files) speaks a no-auth SOCKS greeting,
+        // so adding credentials here alone would break the chain.
+        // Residual exposure is local apps on the device while the
+        // VPN runs; closing that needs auth in all clients at once.
         socks.put("listen", "127.0.0.1");
         socks.put("port", SOCKS_PORT);
         socks.put("protocol", "socks");
