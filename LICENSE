@@ -19,3 +19,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Note: this license covers Hex Pro VPN's own source code. Bundled third-party
+binaries (Aether AGPL-3.0, Psiphon GPL-3.0, Xray MPL-2.0, etc.) remain under
+their own licenses; see assets/licenses/THIRD-PARTY-NOTICES.txt.

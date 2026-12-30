@@ -1,916 +1,164 @@
-# Hex Pro VPN 4.3 — Firefox Google sign-in + faster repeat connect (2026-12-30)
-
-VersionCode 22, versionName 4.3, minSdk 24. Same package
-(`ir.hamid.xrayvpn`) and signing keystore, installs over 4.2
-preserving data. Output APK: `HamidVPN-Pro-v4.3.apk`.
-Tests: 237/237 JVM.
-
-Changes:
-- Firefox Google sign-in: Mozilla's "Continue with Google" button
-  did nothing because v3.4 confined sign-in WebView navigation to
-  Mozilla domains. v4.3 allows exactly `accounts.google.com`
-  (HTTPS only, no subdomains/look-alikes) for the OAuth leg, via a
-  pure-Java, JVM-tested policy (`FirefoxLoginPolicy`). The
-  WebChannel JS bridge is still injected/accepted only on the exact
-  `https://accounts.firefox.com` origin, and the bridge object is
-  removed from the WebView entirely while a Google page is shown.
-- Google may still refuse OAuth inside an embedded WebView
-  (Error 403 `disallowed_useragent`, its secure-browser policy).
-  That page is now detected and an honest fallback panel offers:
-  open Mozilla sign-in in the phone browser, return to email
-  sign-in in-app, or close and paste a session token in the
-  Firefox tab (advanced). The Firefox tab also warns about this
-  before sign-in. Whether Google lets the in-app flow through on a
-  real phone is unproven; email/password sign-in always works.
-- Faster repeat connect (LML VPN idea, ideas only, credited; no
-  SNI scanner added): a per-network SNI that already handshook is
-  trusted immediately instead of re-probing on every connect,
-  saving the probe delay; fragment/plain stages still follow if it
-  went stale.
-- Home first-run guidance (LML "three steps" idea, ideas only):
-  a short three-step hint for new users that disappears for good
-  after the first verified connection.
-
-Not yet tested on a real phone.
-
-# Hex Pro VPN 4.2 — all Firefox countries + live protocol on home (2026-12-29)
-
-VersionCode 21, versionName 4.2, minSdk 24. Same package
-(`ir.hamid.xrayvpn`) and signing keystore, installs over 4.1
-preserving data. Output APK: `HamidVPN-Pro-v4.2.apk`.
-Tests: 220/220 JVM.
-
-Changes:
-- Firefox countries: the picker was limited because `locked`
-  countries were filtered out at parse time. Mozilla's list has
-  35 records / 33 countries; only ~6 are free (US, DE, JP, AU,
-  AR, ZA, plus recommended/catch-all) and the rest are premium /
-  default-browser gated ("locked"). v4.2 keeps every country:
-  locked ones show 🔒 and can be selected and tried explicitly
-  (honest error if Mozilla refuses), auto mode tries free
-  servers first and locked only as fallback, quarantined
-  servers are never candidates (their country still lists), and
-  the REC recommended pseudo-country merges into Automatic.
-  All countries are ping-probed in parallel (pool of 10),
-  sorted fastest-first with no-response at the end.
-- Home protocol: when connected (especially via انتخاب هوشمند /
-  Smart choice) the hero subtitle and the engine summary card
-  now name the protocol/engine actually in use (e.g.
-  انتخاب هوشمند · WARP · MASQUE, Psiphon over WARP), updating
-  live every refresh as auto fallback switches engines; while
-  connecting it shows تلاش با <protocol>. Persian and English.
-
-Not yet tested on a real phone; whether Mozilla accepts locked
-countries for a free account is unproven.
-
-# Hex Pro VPN 4.1 — preview home + Firefox tab (2026-12-29)
-
-VersionCode 20, versionName 4.1, minSdk 24. Same package
-(`ir.hamid.xrayvpn`) and signing keystore, installs over 4.0
-preserving data. Output APK: `HamidVPN-Pro-v4.1.apk`.
-Tests: 215/215 JVM.
-
-Changes (owner design spec, `preview.html`):
-- Home rebuilt exactly as the preview: brand hex logo +
-  "Hex Pro VPN" (lilac VPN), radial purple hero
-  (#302054 → #15132a → #0b0c16), the three layered mountain
-  paths, glass hex power button 148×158dp with violet glow,
-  status title/subtitle, and the radius-29 sheet with handle.
-- Connection engine editor in the sheet: موتور اتصال heading,
-  انتخاب هوشمند (پیشنهادی badge, bolt icon, radio-check) /
-  انتخاب دستی (sliders icon); manual groups Psiphon (۳ روش:
-  Psiphon, Psiphon over WARP, WARP over Psiphon), WARP
-  (۲ روش: MASQUE, WireGuard), Firefox, Aether, Xray — letter
-  symbols, counts, arrows, purple chosen subrows.
-- Gradient apply button: تأیید انتخاب, or تأیید <engine> in
-  manual mode (disabled until an engine is picked). After
-  saving, the sheet collapses to the summary card
-  (موتور اتصال + current engine + تغییر موتور ‹); tapping it
-  reopens the editor with the saved choice. The choice is the
-  real saved engine preference; tapping power with the editor
-  open confirms the draft first, then connects that engine.
-- Hero adapts to real state: connecting (stage subtitle,
-  blue-tinted glass, progress arc, stage bar + cancel in the
-  sheet), connected/verified (clock, exit country, ping, IP),
-  tunnel-up-unverified, and error (message + retry/log in the
-  sheet). Idle subtitle shows the saved selection.
-- Dedicated Firefox tab in the bottom nav (Home, Profiles,
-  Firefox, Tools, Settings): connect/disconnect, select as
-  engine, Mozilla sign-in/out, country + ping picker, quota
-  and last error — no longer buried in the engines page.
-- Persian (default, RTL) and English (LTR) throughout,
-  including all new home/Firefox strings. Other tabs and
-  features unchanged.
-
-Not yet tested on a real phone.
-
-## نسخه ۴.۱ — خانه‌ی پیش‌نمایش و تب فایرفاکس
-
-نسخه ۴.۱ (versionCode 20)، حداقل اندروید ۲۴، همان پکیج و
-کلید امضا؛ روی ۴.۰ نصب می‌شود و اطلاعات حفظ می‌شود.
-تست‌ها: ۲۱۵/۲۱۵.
-
-- خانه دقیقاً مثل فایل پیش‌نمایش: لوگوی شش‌ضلعی و Hex Pro VPN
-  با VPN یاسی، پس‌زمینه‌ی شعاعی بنفش، کوه‌های لایه‌ای،
-  دکمه‌ی شش‌ضلعی شیشه‌ای با هاله‌ی بنفش، عنوان و زیرعنوان
-  وضعیت و پنل پایین با گوشه‌های گرد و دستگیره.
-- ویرایشگر موتور اتصال داخل پنل: انتخاب هوشمند (برچسب
-  پیشنهادی) و انتخاب دستی با گروه‌های Psiphon (۳ روش)،
-  WARP (۲ روش)، Firefox، Aether و Xray؛ ردیف انتخاب‌شده
-  بنفش می‌شود.
-- دکمه‌ی تأیید گرادیانی؛ بعد از ذخیره، کارت خلاصه با موتور
-  فعلی و «تغییر موتور» نمایش داده می‌شود و با لمس آن
-  ویرایشگر دوباره باز می‌شود. انتخاب ذخیره‌شده همان موتور
-  واقعی اتصال است.
-- وضعیت واقعی روی خانه دیده می‌شود: در حال اتصال با مرحله،
-  اتصال امن با زمان و کشور و پینگ، و خطا با تلاش مجدد.
-- تب اختصاصی فایرفاکس در نوار پایین: اتصال/قطع، ورود و خروج
-  حساب موزیلا، انتخاب کشور و پینگ، سهمیه و آخرین خطا.
-- فارسی پیش‌فرض و انگلیسی مثل قبل در همه‌ی بخش‌ها.
-
-هنوز روی گوشی واقعی تست نشده است.
-
-# Hex Pro VPN 4.0 — UI redesign (2026-12-29)
-
-VersionCode 19, versionName 4.0, minSdk 24. Same package
-(`ir.hamid.xrayvpn`) and signing keystore, installs over 3.4
-preserving data. Output APK: `HamidVPN-Pro-v4.0.apk`.
-Tests: 210/210 JVM.
-
-Changes (owner design spec):
-- Decluttered home: logo + settings gear header, dark mountain
-  gradient, glass hex connect button (176dp, soft glow), short
-  status, one server card (flag/country/engine/ping), combined
-  download/upload card with subtle spark chart, collapsible tech
-  info (Pro). Empty chart, zero speed, empty IP/ping hidden while
-  disconnected.
-- Fixed palette: bg #080A14, cards #141625, brand #9061FF,
-  lilac #B99AFF, success #35E9BB, connecting #55B8FF,
-  error #FF647C, text #F5F5FA, muted #989DB5.
-- Bottom nav reduced to 4: Home, Profiles, Tools (speed test,
-  diagnostics/log, guide), Settings. Engines moved to a bottom
-  sheet from the home server card: Smart choice (default,
-  recommended) + Manual with expandable Psiphon / WARP / other
-  families (one group open), info (i) explanations, engine
-  settings only after selection; scan/new-key stay in Settings.
-- Animations 200-350ms: logo/header fade, button press scale,
-  connecting orbit (existing), success haptic + pulse, page
-  fade/slide.
-- Standards: 20dp page margins, 12dp card gaps, 20dp card
-  radius, 24dp icons, 1dp borders. System fonts kept
-  (Vazirmatn/Inter not bundled).
-- Firefox countries screen (new activity): fa/en search,
-  automatic first (recommended), flag + name + ping rows sorted
-  fastest first, ping bands green <150 / yellow 150-299 /
-  red >=300 / gray no-response at the end, retest button,
-  purple selected highlight, confirm button. Ping is the best
-  TCP connect of up to 2 sampled servers per country.
-- Simple / Pro user mode toggle in Settings; Simple is default
-  (one-tap, clean), Pro shows banner, speed row and tech info.
-
-Deferred: AMOLED theme, accent picker, IP hide eye, home
-widget, Quick Settings tile, connection history, bundled fonts.
-
-## نسخه ۴.۰ — بازطراحی رابط کاربری
-
-نسخه ۴.۰ (versionCode 19)، حداقل اندروید ۲۴، همان پکیج و
-کلید امضا؛ روی ۳.۴ نصب می‌شود. تست‌ها: ۲۱۰/۲۱۰.
-
-- خانه‌ی خلوت: هدر با لوگو و چرخ‌دنده‌ی تنظیمات، پس‌زمینه‌ی
-  کوهستان تیره، دکمه‌ی شش‌ضلعی شیشه‌ای، وضعیت کوتاه، کارت
-  سرور (پرچم، کشور، موتور، پینگ)، کارت مشترک دانلود/آپلود
-  با نمودار ظریف و اطلاعات فنی بازشونده. وقتی قطع است نمودار
-  خالی، سرعت صفر و IP/پینگ خالی نمایش داده نمی‌شود.
-- پالت رنگ ثابت بنفش تیره طبق مشخصات مالک.
-- نوار پایین چهار گزینه: خانه، پروفایل‌ها، ابزارها، تنظیمات.
-  موتورها در پنل کشویی از کارت سرور خانه: انتخاب هوشمند
-  (پیش‌فرض و پیشنهادی) و انتخاب دستی با خانواده‌های
-  بازشونده‌ی سایفون/وارپ/سایر، توضیح با آیکون اطلاعات و
-  تنظیمات هر موتور فقط بعد از انتخاب آن.
-- انیمیشن‌های ۲۰۰ تا ۳۵۰ میلی‌ثانیه و حالت ساده/حرفه‌ای
-  (پیش‌فرض ساده).
-- صفحه‌ی کشورهای فایرفاکس: جست‌وجوی فارسی/انگلیسی، انتخاب
-  خودکار اول، پرچم و نام و پینگ مرتب از کمترین، رنگ‌بندی
-  پینگ، تست مجدد، هایلایت بنفش و دکمه‌ی تأیید.
-
-موارد به‌تعویق‌افتاده: تم AMOLED، انتخاب رنگ، مخفی‌کردن IP،
-ویجت، دکمه‌ی Quick Settings، تاریخچه‌ی اتصال و فونت داخلی.
-
-# Hex Pro VPN 3.4 — bug-list round (2026-12-29, rebuilt same version)
-
-VersionCode 18 / versionName 3.4 unchanged. Owner bug list fixed:
-TLS hostname verification (NetUtil + FirefoxProxy), TUN fd close
-(getFd), Firefox TCP DNS, Psiphon failure message, auto MASQUE
-stage timeouts 60/60/75s, watchdog generate_204 fallback, cancel
-kills WARP registration, H2 flow-control/backpressure + queue cap,
-passToken lock, link parsing (/?, + in password, names with spaces,
-allowInsecure removed), HTTPS-only subscriptions + dedupe,
-QR camera onResume, notification permission (Android 13+),
-pingMedian ignores failures, one-shot full-scan retry, speed-test
-consistency, English strings, stopAetherOnly off-lock wait,
-SOCKS bound to 127.0.0.1 (auth deferred: all local clients are
-no-auth), Firefox login navigation/bridge confined to Mozilla.
-Tests: 199/199 JVM.
-
-## نسخه ۳.۴ — دور اصلاح باگ‌ها
-
-همان نسخه‌ی ۳.۴ با اصلاح فهرست باگ‌های مالک: بررسی نام میزبان
-TLS، بسته‌شدن رابط VPN، DNS روی TCP برای فایرفاکس، پیام خطای
-سایفون، مهلت بیشتر مراحل MASQUE، لغو ثبت وارپ، حافظه‌ی H2،
-قفل توکن، اصلاح پارس لینک‌ها، اشتراک فقط HTTPS و بدون تکراری،
-دوربین QR، مجوز اعلان، پینگ درست و رشته‌های انگلیسی.
-
-# Hex Pro VPN 3.4 — Firefox TLS trust fix (2026-12-29)
-
-VersionCode 18, versionName 3.4, minSdk 24 kept. Same package
-(`ir.hamid.xrayvpn`) and signing keystore, installs over 3.3
-preserving data. Output APK: `HamidVPN-Pro-v3.4.apk`.
-
-Changes:
-- Firefox data-plane TLS: composite trust manager (system roots OR
-  bundled GlobalSign roots E46 + R46). Field
-  diag on Android 10 showed login/token/Guardian OK and probe 8/8,
-  then H2+H1 CONNECT failing with "Trust anchor not found" on
-  *.m1.fastly-masque.net:2499 — that leaf chains to the new
-  GlobalSign Root E46, absent from older Android stores (present
-  in Mozilla NSS, which is why Firefox itself connects). Bundled
-  certs are GlobalSign's public CA certs (AIA issuer of the leaf,
-  CT-verified). Not trust-all: chain/expiry validation plus HTTPS
-  endpoint identification (hostname verification) now explicitly
-  enabled in FirefoxProxy.
-
-Unproven until device retest: Firefox CONNECT completing on the
-tester's mobile data with the bundled trust anchor.
-
-## نسخه ۳.۴ — فارسی
-
-نسخه ۳.۴ (versionCode 18)، حداقل اندروید همچنان ۲۴. پکیج و
-کلید امضا همان قبلی است و روی ۳.۳ نصب می‌شود. فایل خروجی:
-`HamidVPN-Pro-v3.4.apk`.
-
-- اصلاح اعتماد TLS فایرفاکس: گواهی سرورهای Fastly به ریشه‌ی
-  جدید GlobalSign Root E46 وصل است که در اندرویدهای قدیمی
-  نیست و باعث خطای «Trust anchor not found» می‌شد. حالا این
-  ریشه داخل اپ هست و کنار ریشه‌های سیستم استفاده می‌شود؛
-  بررسی نام میزبان هم فعال است (trust-all نیست).
-
-تا تست دوباره روی گوشی، وصل‌شدن کامل فایرفاکس روی اینترنت
-موبایل هنوز اثبات نشده است.
-
-# Hex Pro VPN 3.3 — issue fixes + Firefox/race hardening (2026-12-29)
-
-VersionCode 17, versionName 3.3, minSdk 24 kept. Same package
-(`ir.hamid.xrayvpn`) and signing keystore, so it installs over 3.2
-preserving data. Output APK: `HamidVPN-Pro-v3.3.apk`.
-
-Changes:
-- 15 issue fixes from the v3.2 review round.
-- Firefox: CONNECT attempt logging (each attempt recorded for the
-  diagnostics report) and H2-first ordering for CONNECT attempts.
-- API 24 compatibility fixes, so the declared minSdk 24 is honoured
-  on older Android versions instead of only on newer ones.
-- Unified Firefox preferences: Firefox settings now live in one
-  consistent prefs store instead of being split across stores.
-- Strict exit verification: a tunnel is only accepted once the exit
-  check strictly verifies, rather than trusting a weaker signal.
-- Race generation ids: connect/disconnect work is tagged with a
-  generation id so stale workers from a superseded attempt cannot
-  overwrite the state of the current attempt.
-- Watchdog checking state: the watchdog now also covers the
-  checking/verifying state, not only the fully connected state.
-- Build hardening (no app behaviour change): `build.sh` no longer
-  traces commands (`set -e`, no shell tracing anywhere, including around
-  signing), the keystore password is read only from the
-  `KEYSTORE_PASS` environment variable (`apksigner --ks-pass
-  env:KEYSTORE_PASS --key-pass env:KEYSTORE_PASS`; the build fails
-  with a clear message if it is unset, and the password is never
-  hardcoded or printed), and toolchain paths are configurable via
-  environment variables with the previous locations as defaults.
-  `--min-api 24` / `--min-sdk-version 24` kept.
-
-Unproven until the next device test / diagnostics report: Firefox
-connect on mobile data with the H2-first CONNECT order, strict exit
-verification timing on slow networks, and behaviour on a real
-API 24 device.
-
-## نسخه ۳.۳ — فارسی
-
-نسخه ۳.۳ (versionCode 17)، حداقل اندروید همچنان ۲۴ (API 24).
-پکیج و کلید امضا همان قبلی است، پس روی نسخه ۳.۲ نصب می‌شود و
-داده‌ها حفظ می‌شوند. فایل خروجی: `HamidVPN-Pro-v3.3.apk`.
-
-تغییرات:
-- رفع ۱۵ ایراد از بررسی نسخه ۳.۲.
-- فایرفاکس: ثبت لاگ هر تلاش CONNECT برای گزارش عیب‌یابی و
-  اولویت H2 در ترتیب تلاش‌های CONNECT.
-- سازگاری با API 24 برای گوشی‌های قدیمی‌تر.
-- یکپارچه‌سازی تنظیمات فایرفاکس در یک محل واحد.
-- بررسی سخت‌گیرانه‌ی خروجی: اتصال فقط وقتی قبول می‌شود که
-  بررسی خروجی به‌طور کامل تأیید شود.
-- شناسه‌ی نسل (generation id) برای جلوگیری از تداخل تلاش‌های
-  اتصال/قطع هم‌زمان و قدیمی.
-- نگهبان (watchdog) حالا حالت «در حال بررسی» را هم پوشش می‌دهد.
-- امن‌سازی اسکریپت ساخت: رمز کی‌استور فقط از متغیر محیطی
-  `KEYSTORE_PASS` خوانده می‌شود و هیچ‌جا در اسکریپت نوشته یا
-  چاپ نمی‌شود؛ مسیرهای ابزار ساخت هم با متغیر محیطی قابل
-  تغییرند و مقادیر قبلی پیش‌فرض‌اند.
-
-تا تست روی گوشی واقعی و گزارش عیب‌یابی بعدی، اتصال فایرفاکس
-روی اینترنت موبایل و رفتار روی گوشی API 24 هنوز اثبات نشده است.
-
-# Hex Pro VPN 3.2 — Firefox debug + tidy options (2026-12-29)
-
-Tester Hamid: Firefox did not connect on mobile data (3.1), options
-UI messy. Firefox: stage-tagged errors [firefox:login|token|guardian|
-servers|probe|connect|exit] with HTTP code, shown in panel, persisted
-as last error, logged per stage; diagnostics report now includes
-Firefox login/control-plane/server-probe/token/guardian stages.
-Control-plane retries transient failures (IO/408/5xx, not 406/451/429)
-and falls back through a running engine's local SOCKS on block.
-CONNECT tries server port then 443, records status line; attempts
-capped at 6 probed-reachable servers (0 reachable fails fast at probe
-stage). Login WebView injects WebChannel bridge on start/finish/
-history + delayed re-inject, logs page errors/session capture.
-Options tidy: engines grouped (Psiphon/WARP/other) with section
-labels, Firefox countries as chips, advanced grouped
-(connection/exit country/app); violet-glass identity kept, fa/en.
-Tests 176/176 JVM. Same package/keystore, installs over 3.1.
-Unproven: which stage failed for Hamid (next diag report will say),
-Firefox connect on mobile data, login capture.
-
-# Hex Pro VPN 3.1 — Firefox engine + WARP speed (2026-12-29)
-
-Firefox engine (manual mode, not in auto ladder): native Java
-reimplementation of Firefox IP Protection per foxhole-vpn (MIT,
-Dier Cohen) protocol docs — WebView Mozilla sign-in (WebChannel
-bridge, 2FA) + paste-session-token fallback, Keystore-wrapped
-token storage, HKDF/Hawk FxA OAuth mint, Guardian ProxyPass +
-quota (50 GB/month, unofficial disclosure in UI), Remote Settings
-server list with locked/quarantined filtered, parallel probe
-ranking + per-network remembered server, local SOCKS5 -> Fastly
-HTTP CONNECT over TLS (ALPN http/1.1, Bearer pass, one retry on
-401 pass refusal), chained via buildSocksChainConfig. Country
-picker + quota display fa/en. No multi-account rotation.
-
-WARP speed (armanlife/arman-vpn-client GPL-3.0, ideas only):
-SNI-first MASQUE ladder (android.chat.openai.com first, then
-openai/ws.chatgpt/www.chess/grok/nodejs/hubspot + Iran names
-snapp.ir/digikala.com/aparat.com/varzesh3.com as comma list to
---masque-sni), parallel SNI probe before MASQUE/PoW stages
-(4 s cap, 1.5 s preference, empty-SNI last, winner remembered
-per network), fragment retune 100-200B/1-3ms, MTU 1280,
-cut-short detection recorded per network/engine.
-Psiphon v3.0 kept: signature-key overlay, fronted-meek-first,
-CDN sets psiphon-akamai,cloudflare,fastly,curated-fronting;
-Iran SNI list documented in PsiphonConfig (CDN_SNI_IRAN) and
-wired into MASQUE SNI stages (--psiphon-cdn-sni needs own IPs).
-Tests 171/171 JVM. Same package/keystore, installs over 3.0.
-Unproven on device: Mozilla WebView login (406 risk), Guardian
-pass/quota, Fastly CONNECT, SNI probe winner, cut-short timing.
-
-# Hex Pro VPN 3.0 — Psiphon speed (2026-12-28)
-
-Owner: Psiphon connects slowly; more SNI options. Ideas only from
-MLM VPN (mlmvpn/mlmvpn_android, GPL-3.0) — per-network method
-ranking; no code/engines/design taken, Hex Pro identity unchanged.
-Research: psiphon-speed-research.md.
-
-Changes (versionCode 14):
-- Psiphon config overlay (--psiphon-config, flag verified in Aether
-  v2.5.0 cli.rs; overlay replaces generated keys in psiphon.rs):
-  ServerEntrySignaturePublicKey (Psiphon public half, byte-identical
-  in WhiteAestherMobile 58fe4ca + MSN-GUARD ee49556) so discovered
-  servers persist instead of being discarded; InitialLimitTunnel-
-  Protocols fronted-meek-first (CDN-OSSH, FRONTED-MEEK-OSSH,
-  UNFRONTED-MEEK-HTTPS-OSSH) for first 15 candidates.
-- --psiphon-cdn-sets psiphon-akamai,cloudflare,fastly,curated-
-  fronting on Psiphon stages (Iran-prioritised; Akamai fronting best
-  in-country per Lantern/Psiphon data, often empty SNI).
-- Stage tuning: auto Psiphon 45 s auto-shape + 45 s CDN-only (was
-  single 60 s); manual 90 s + 120 s CDN (was 150/210).
-- MASQUE SNI stages: ws.chatgpt.com + www.chess.com (field intel
-  2026-12-28 MCI: H2 chess.com SNI, all IPv6 gateways answered).
-- Known-good MASQUE gateways dialled directly on mobile data when
-  no remembered endpoint: 162.159.198.2:443, [2606:4700:103::1]:443,
-  162.159.199.1:443 (MCI H3-opener intel; short caps).
-Deferred: embedded server entries (no safe fresh source bundled),
-own CDN IP+SNI stage (--psiphon-cdn-sni only pairs with own IPs; no
-verified edge IP list), tactics re-enable in chained/cdn shapes,
-ExchangeObfuscationKey (single-source verification only).
-Tests 157/157 JVM. Same package/keystore, installs over 2.9.2.
-Unproven on device: real Psiphon connect time, chess SNI on MCI,
-known-good peer H2 dials, overlay acceptance by bundled core.
-
-# Hex Pro VPN 2.9.2 — MASQUE stall fix (Maman log 2026-12-28)
-
-Evidence: Samsung SM-A346E, Wi-Fi, UDP blocked, no IPv6 route.
-Only WireGuard connected. MASQUE cached gateways (6) all dead and
-re-verified ~5 s each on EVERY stage; fresh turbo/balanced/ironclad
-scans (2100 candidates, Cloudflare SNIs) found no gateway.
-Psiphon-over-WARP failed only because its MASQUE leg failed.
-
-Changes (versionCode 13):
-- Only the first MASQUE/PoW stage uses --quick-reconnect (cached
-  ring); later stages use --no-quick-reconnect so dead gateways are
-  not re-verified repeatedly.
-- New MASQUE stage with --masque-sni ws.chatgpt.com (UAC evidence;
-  flag verified in Aether v2.5.0 cli.rs) in manual and auto plans.
-- Auto Wi-Fi order: masque -> warp -> psiphon (WG proven where
-  MASQUE finds nothing); auto Psiphon single 60 s stage.
-- Auto MASQUE caps shortened (30/45/45 s) for fast fallthrough.
-Tests 149/149 JVM. Same package/keystore, installs over 2.9.1.
-
-# Hex Pro VPN 2.9.1 — launch crash fix
-
-2.9 crashed on launch in Persian (the default): MainActivity.dir()
-and chevFwd() called themselves in the Persian branch
-(`I18n.EN ? ... : dir()`), infinite recursion / StackOverflowError
-before the first frame. Fixed to return LAYOUT_DIRECTION_RTL /
-CHEV_L directly; chevBack() likewise made explicit. No other
-changes. versionCode 12, same package/keystore, installs over
-2.9/2.8 preserving data. Tests 148/148 JVM.
-
-# Hex Pro VPN 2.9
-
-2.9 adds in-app links, an English language option and a bottom-nav
-label centering fix. Package `ir.hamid.xrayvpn`, signing key and
-label unchanged, installs over 2.8 preserving identity/key/profiles.
-Small «© Hamid Qashqaei» line kept.
-
-- **Links:** Telegram channel https://t.me/hexprovpn and GitHub
-  https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN as tappable pills
-  on the home footer (above the copyright line), advanced settings
-  and guide footer; they open in Telegram/browser via ACTION_VIEW.
-- **English language:** switcher (فارسی / English) in advanced
-  settings, persisted in the `lang` preference; Persian remains the
-  default. English mode is full LTR (layout/text direction, forward
-  and back chevrons flip, Latin digits, English country names).
-  Implementation: Persian literals stay the source strings; the new
-  `I18n` table (349 entries) maps them to English and `tv()`/`toast()`
-  plus dynamic status/stage/engine strings translate through
-  `I18n.t()`, with Persian fallback for anything unmapped. Engine
-  logic untouched. Changing language recreates the activity.
-- **Bottom-nav labels centered:** labels were wrap-content with
-  start-aligned RTL text and rendered slightly right-shifted under
-  their icons. Labels now span the full item width with centered
-  gravity/text-alignment, no side padding and no font padding;
-  icons get explicit CENTER_HORIZONTAL gravity. Centered in both
-  RTL and LTR by construction.
-- Tests: 148/148 JVM (13 new i18n checks: fa passthrough, EN nav/
-  engine labels, fallback, table size). APK contents and signature
-  v2+v3 verified; signer cert identical to 2.8.
-- Honestly unproven on device: English LTR layout on a real phone
-  (some physical side paddings were tuned for RTL), link opening
-  into Telegram, nav label centering visually, language switch
-  while connected.
-
-# Hex Pro VPN 2.8
-
-2.8 is a connection-speed release; the 2.7 violet-glass UI is
-unchanged. Package `ir.hamid.xrayvpn`, signing key and label
-unchanged, installs over 2.7 preserving identity/key/profiles.
-Small «© Hamid Qashqaei» line kept.
-
-Evidence: contact's Irancell test — our app connected but slower
-than UAC. UAC PoW log: MASQUE H2 ready ~5.9 s after request
-(IPv6 gateway, no fragmentation), Psiphon connected ~3.1 s later,
-~9.1 s total; reconnect reusing the saved clean gateway ~5.7 s.
-All flags below verified against Aether v2.5.0 CLI source
-(`research/aether/aether/src/cli.rs`): `--dual`, `--peer`,
-`--noize firewall` (core MASQUE default), `--fragment` off by
-default, `--startup-secs`, `--validate-secs`, `--quick-reconnect`.
-
-- **Fast first stage (masque + psiphon-warp, auto and manual):**
-  plain MASQUE H2, `--dual` (IPv4+IPv6 from the start, not only
-  ironclad last), turbo early-stop scan, `--noize firewall`, NO
-  fragmentation. The old fragment+gfw stage stays as fallback.
-  Auto caps: masque 30 s fast / 60 s fragment; psiphon-warp 45/75 s.
-- **Remembered gateway dialled directly:** per-network last
-  endpoint (now captured only from the core's "using cloudflare
-  edge"/forced-peer/cached-gateway lines, IPv6 included) is tried
-  first via `--peer` (skips scanning) with a short cap
-  (15 s masque / 30 s psiphon-warp / 20 s warp). This also avoids
-  the core quick-reconnect ring verifying up to 8 cached gateways
-  sequentially at 5 s each.
-- **Mobile auto order:** with no remembered engine, mobile data
-  starts with psiphon-warp (PoW), then psiphon, warp-psiphon,
-  masque, warp, gool — direct scans found zero candidates on
-  Irancell. Wi-Fi/fixed still lead with MASQUE. Remembered engine
-  still first everywhere.
-- **Psiphon country window:** chosen-country first pass capped at
-  15 s (psiphon) / 30 s (chained) in auto, 45/75 s manual, then
-  auto-region retry (was 75/110 s; UAC tries ~10 s then any).
-- **Core timeouts:** `--startup-secs 45 --validate-secs 12`
-  (was 120/25; core defaults 30/10) so dead gateways are dropped
-  sooner.
-- **Exit verification no longer blocks TUN:** probing starts only
-  once the core validated the tunnel or opened SOCKS, one 4 s
-  trace probe, no generate_204 fallbacks after core validation,
-  6 s grace then core validation is trusted (was: sequential
-  probes up to ~18 s/loop + 20 s grace). warp=off still rejected.
-  Exit IP/country refreshes immediately in background after TUN
-  up, then every 30 s.
-- **Shorter auto caps:** psiphon 90 s / CDN 150 s (was 150/210),
-  warp-psiphon 150 s without fragment (H2 leg is inside Psiphon),
-  gool 75 s with `--dual`; warp auto adds `--dual`.
-- Not adopted: UAC's `ws.chatgpt.com` SNI (core `--masque-sni`
-  exists, but default SNI already worked on Wi-Fi/Irancell via
-  Psiphon paths; changing SNI is a separate experiment), parallel
-  engine racing (single core/TUN ownership; sequential fast-first
-  order instead).
-- Tests: 135/135 JVM (20 new/updated speed checks). APK contents
-  and signature v2+v3 verified; signer cert identical to 2.7.
-- Honestly unproven on device: actual Irancell connect time,
-  plain-H2-without-fragment success rate there, IPv6 gateway
-  availability, --peer stage hit rate, region-window timing.
-
-# Hex Pro VPN 2.7
-
-2.7 is a complete UI redesign to the owner's violet-glass reference
-design (13 reference images supplied 2026-12-28). Presentation only:
-all 2.6 engines/flows unchanged (auto ladder + per-network memory,
-Psiphon country fallback, QR scanner, log/diagnostics, profiles,
-speed test). Package `ir.hamid.xrayvpn` and signing key unchanged,
-installs over 2.6 preserving identity/key/profiles.
-
-- **Theme:** deep violet/indigo (`#0B0714` bg), glassy dark cards with
-  hairline violet borders, ~26-28dp corners, soft glow. State accents:
-  violet disconnected, blue connecting, teal connected.
-- **Home:** code-drawn mountain/valley hero (gradient sky, stars,
-  orbit ring, layered ridges, valley road glow; violet/blue/teal by
-  state, no bitmap assets) with a large glossy hexagonal power button
-  (gradient body, sheen, gradient edge, glow, power glyph, connecting
-  progress ring + rotating arc). Top bar hex-power logo + «Hex Pro»
-  white / «VPN» accent, status pill. Big status title + subtitle/
-  timer. Server card (flag circle drawn in code for NL/DE/FR/IR/SE/
-  CH/CA/US/GB + globe fallback, ping + signal bars, engine, IP),
-  «کمترین پینگ» card (connecting: stage card with progress bar +
-  cancel), combined download (teal) / upload (violet) card with
-  rates, sparklines, totals, quiet speed-test row.
-- **Bottom nav:** floating rounded bar, 6 items RTL (VPN shield,
-  موتورها chip, تست سرعت gauge, راهنما book, پروفایل person, لاگ doc),
-  selected pill + glow indicator; accent follows home state on the
-  home tab, violet elsewhere.
-- **Engines:** chip illustration, highlighted «انتخاب خودکار» card,
-  «انتخاب دستی» grouped radio list with icon tiles, «تنظیمات پیشرفته»
-  row. New **advanced sub-page**: scan-mode list (سریع Turbo / متعادل
-  Balanced / کامل Thorough / تأییدشده Verified / اتصال آزمایشی
-  Ironclad) with highlighted selection, «کشور خروجی سایفون» expandable
-  selector with flag rows, violet gradient «اسکن دوباره و اتصال»,
-  لاگ و عیب‌یابی + ساخت کلید جدید WARP rows, on-device key note.
-- **Speed:** log-scale gauge (0-1000 Mbps, teal→blue→violet) drawn in
-  code, stats card, route card, gradient start/again button.
-- **Guide:** quick-start gradient card with numbered steps, FAQ
-  accordion (5 questions, real answers incl. credits), about/licenses
-  expandable row with dynamic version.
-- **Profiles:** empty state with folder illustration, gradient QR
-  scan + outline add buttons, ping-all row, info card; profile list
-  radio rows, long-press delete.
-- **Scanner:** violet restyle, back + flashlight (torch toggle via
-  CaptureRequest FLASH_MODE_TORCH) circles, corner-bracket frame with
-  sweeping scan line, instructions, outline cancel. Camera2/ZXing
-  decode logic unchanged.
-- **Diagnostics:** shield-pulse illustration, gradient diagnostics
-  card with 4 tiles (هسته/DNS/API/Endpoint), copy report, events log
-  card with refresh, copy/share footer, masked-keys note.
-- **Dialogs:** add-config and new-key are now bottom sheets (handle,
-  close, illustration, gradient confirm + outline cancel); delete
-  confirm same sheet style.
-- **Copyright:** small subtle «© Hamid Qashqaei» line under home
-  content, advanced page, and guide/about.
-- **Launcher icon:** regenerated violet glossy hex-power on dark
-  violet (192x192 xxxhdpi).
-- New code: `UiViews.java` (hero, hex button, flags, signal, radio,
-  gauge, illustrations, scan frame — all hand-drawn, zero raster
-  assets); MainActivity rewritten presentation layer; IconView
-  extended (icons 25-45). Persian RTL forced as in 2.4 fix.
-- Tests: JVM 115/115 (107 from 2.6 + 8 new advanced-page data-source
-  checks: scanFa labels, region list/labels, diagnostics header).
-  APK contents verified (libgojni/libaether/libpsiphon arm64+armv7,
-  licenses incl. ZXing, extractNativeLibs=true, label "Hex Pro VPN",
-  CAMERA permission), apksigner v2+v3 verified.
-- Package `ir.hamid.xrayvpn`, versionCode 9 / 2.7, same signing key.
-  Final APK: `~/workspace/your_files/HamidVPN-Pro-v2.7.apk`
-  (59,549,425 bytes, SHA-256
-  31a89a89261ac37b598650131f96a2571fe28c4a3714a199b33031c8a9a22f7b).
-- Preview renders (from implementation values, NOT device
-  screenshots): `~/workspace/your_files/hex-pro-vpn-screens-v27/`
-  (home disconnected/connected, engines, advanced).
-- Not yet proven on a real phone: the whole redesign (hero/button
-  rendering, advanced sub-page navigation, bottom sheets, torch
-  toggle, gauge) needs his real-phone test (no device here).
-  Connection logic untouched, so 2.5/2.6 connection behaviour should
-  carry over, but that is unproven for 2.7 specifically.
-
-## 2.6 (previous)
-
-2.6 is driven by real-phone results on v2.5 (2026-12-27, Redmi Note 7 /
-Android 10): Wi-Fi all engines connect; Irancell mobile data only
-Psiphon paths connect, direct MASQUE scans find zero candidates (DPI),
-and auto burned ~5 minutes rescanning before falling back to Psiphon.
-
-- **Fast auto fallback:** in auto mode each direct-scan engine gets one
-  short stage (MASQUE: single turbo H2, 60 s cap; psiphon-warp/gool:
-  single turbo; warp: thorough/ironclad capped to balanced). A
-  zero-candidate scan log line ends the stage immediately
-  (ScanPlan.isZeroCandidateScan) instead of waiting out the budget
-  while the core rescans. Manual engine choice keeps the full
-  thorough/ironclad ladder.
-- **Per-network memory:** last successful engine (+endpoint) is stored
-  separately for Wi-Fi / mobile data / fixed (ConnectivityManager
-  transport, looking past VPN). Auto starts with that engine on that
-  network type, normal ladder as fallback; log/status show
-  «آخرین اتصال موفق روی این شبکه: …». Diagnostics report shows the
-  current network type and remembered engine.
-- **WireGuard thorough fix:** Aether v2.5.0 has no scan-budget/early-
-  exit CLI flag; thorough has target_successes=0 and a 250 s (WG) /
-  300 s (MASQUE) core deadline, and several v2.5 app stage budgets
-  were shorter than the core deadline, so thorough stages were killed
-  before selecting a candidate. Stage budgets now derive from the
-  core deadline table (ScanPlan.scanDeadlineMs) + validation margin;
-  manual WG leads with verified (target 6, 60 s) and keeps thorough
-  as a wide fallback that can actually finish.
-- **Diagnostics header** now shows the real dynamic versionName
-  (was hardcoded "Hamid VPN Pro 2.3").
-- **Rename to Hex Pro VPN:** launcher label, app bar, diagnostics
-  header, guide/about (dynamic version), notification and VPN session
-  name. Package `ir.hamid.xrayvpn` and signing key unchanged, so it
-  installs over 2.5 preserving identity/key/profiles.
-- **Icons:** new launcher icon (emerald hexagon ring + power core on
-  charcoal-navy, clean/minimal); in-app HEX brand glyph in app bar and
-  nav, distinct engine glyphs (auto bolt, Psiphon spiral, PoW chain
-  links, routed-through-Psiphon path, MASQUE orbit, WireGuard key,
-  gool tunnel, Xray chip), slightly finer consistent stroke. v2.4
-  layout/design system otherwise unchanged.
-- **Psiphon country selection:** codes verified correct — app passes
-  DE/GB/NL/US/CA/FR/SE/CH as --psiphon-region, core uppercases/
-  validates and sets EgressRegion; all are in the core's logged
-  egress list. The problem was no fallback: US/CA/FR/SE/CH have fewer
-  servers and a chosen region could hang (core ready timeout 180 s)
-  then fail. Now a chosen region gets a bounded first pass
-  (75 s psiphon-only, 110 s chained modes), then one retry with auto
-  region and a Persian log/UI notice. Region is only passed to
-  Psiphon modes. Region list lives in ScanPlan.psiphonRegions()
-  (single source, mapping tested for all countries).
-- **QR scan for Xray configs:** «اسکن QR کانفیگ» button in profiles;
-  Camera2 preview screen in the Hex design language (Persian RTL,
-  emerald scan frame, cancel), runtime CAMERA permission with Persian
-  explanation/denied message, ZXing core 3.5.3 decoder bundled
-  (Apache-2.0, Maven Central sha1-verified, license in
-  assets/licenses; no Play Services). Decoded content goes through
-  QrContent + LinkParser: vless/vmess/trojan/ss/socks links (multiple
-  imported, first selected), subscription URLs fetched/imported,
-  invalid QR shows a Persian error and scanning continues.
-- Fatal-config-error fast stop from 2.5 kept.
-- Tests: JVM 107/107 (45 new: auto caps, zero-candidate detection,
-  per-network auto order, scan deadlines, diagnostics header, region
-  mapping for all 8 countries, QR content single/multi/subscription/
-  invalid, ZXing encode-decode roundtrip). Test compile needs
-  libs/zxing-core-3.5.3.jar on the classpath.
-- Package `ir.hamid.xrayvpn`, versionCode 8 / 2.6, same signing key.
-  Final APK: `~/workspace/your_files/HamidVPN-Pro-v2.6.apk`
-  (59,524,849 bytes, SHA-256
-  04c845d1d6b4e81f0f5853278ecbc2887e70e7511b5bf1147852550b80bee4c6),
-  apksigner v2+v3 verified, contents verified (libgojni/libaether/
-  libpsiphon arm64+armv7, licenses incl. ZXing, extractNativeLibs=true,
-  label "Hex Pro VPN", CAMERA permission).
-- Not yet proven: Irancell auto timing/memory and region fallback,
-  and the camera QR flow, need his real-phone test (no device here).
-
-## 2.5 (previous)
-
-
-2.5 fixes the real "doesn't connect" root cause found in the contact's
-diagnostics log (2026-12-27, Redmi Note 7 / Android 10 / Wi-Fi): every
-chained engine's tunnel validated (Psiphon-over-WARP and gool both
-verified NL/AMS exit), then Xray rejected the generated chain config —
-`SOCKS outbound "settings.servers" has been removed and migrated to
-flat "settings"`. `ConfigBuilder.buildSocksChainConfig` (the single
-shared path for all Aether/Psiphon engines) still emitted the old
-`settings.servers[...]` nesting; LinkParser profiles were already flat.
-Fix: flat `settings: {address, port}`. Audit against the real Xray
-26.12.22 linux binary (`xray run -test`) also found the HTTP/h2
-transport removed, so h2/http links now emit XHTTP stream-one; all
-generated configs (chain, vless reality/ws/grpc/xhttp/httpupgrade/h2,
-vmess, trojan, ss, socks; VPN + delay variants) pass `Configuration OK`,
-and an end-to-end linux chain test (app chain config -> local SOCKS
-server -> HTTP target) returned 200. The auto ladder now aborts on a
-shared generated-config error instead of retrying every engine.
-UI unchanged from 2.4. Tests: JVM 62/62 (9 new regression checks).
-Package `ir.hamid.xrayvpn`, versionCode 7 / 2.5, same signing key,
-installs over 2.4 preserving data. Final APK:
-`~/workspace/your_files/HamidVPN-Pro-v2.5.apk` (59,242,065 bytes,
-SHA-256 c222b909a1912854b65129f5ccd4583d12a91f0c7315c7a35aadf4dca697645a),
-apksigner v2+v3 verified. Not yet tested on a real phone.
-
-## 2.4 (previous)
-
-Android VPN with real engines, Persian RTL UI. 2.4 is a complete visual
-redesign (owner called the 2.3 look amateur): minimal charcoal-navy base,
-flat surfaces with hairline borders, one emerald accent, large circular
-connect control with a thin status/progress ring, status pill in the app
-bar, one tidy server card (selected config + exit country/IP/ping), quiet
-lowest-ping row, thin traffic sparklines, engine list rows with icon
-tiles, floating rounded bottom navigation, new launcher icon. All
-engines, flows, stored identity/key/profiles and controls are unchanged
-from 2.3; only the presentation layer (MainActivity + launcher icon)
-was rebuilt, plus the two fixes below.
-
-- Package `ir.hamid.xrayvpn`, versionCode 6 / 2.4, minSdk 24, targetSdk 34.
-  Same signing key as v1, so it upgrades over 2.3 preserving data.
-- Final APK: `~/workspace/your_files/HamidVPN-Pro-v2.4.apk` (~57 MB; both
-  arm64-v8a and armeabi-v7a cores inside), apksigner verify v2+v3.
-
-## 2.4 bug fixes (reported by the Telegram contact on 2.3)
-
-- "All icons moved to the left": root cause was RTL handling — only
-  horizontal rows set layoutDirection=RTL, while vertical containers
-  (cards, page column) had none, so on an LTR-locale phone wrap-content
-  icon rows/titles stuck to the left edge of their cards. Fix: the app
-  forces the fa locale at startup (START = right everywhere), every
-  container explicitly sets layoutDirection=RTL, text views use
-  TEXT_ALIGNMENT_VIEW_START, and physical padding sides next to icon
-  tiles were corrected. supportsRtl=true was already in the manifest.
-- "Doesn't connect" (no diagnostics report yet): connection path
-  re-audited (engine start, free-port binding, exit verification, error
-  surfacing). Concrete fixes: a second START while a connect is in
-  flight is now ignored instead of racing two workers over the core/TUN,
-  `running` is cleared when a reconnect starts, and the home error card
-  gained a direct «مشاهده‌ی لاگ و تشخیص خودکار» button so the failure
-  report is one tap away. Engine logic otherwise untouched; whether it
-  connects on his network remains unproven without his diagnostics
-  report / a real-phone test.
-- Tests: JVM unit 53/53. APK contents verified (libgojni/libaether/
-  libpsiphon for arm64+armv7, licenses, extractNativeLibs=true).
-  Not tested on a real device.
-
-## 2.3 (previous)
-
-## Engines (all real, no placeholder modes)
-
-- **auto**: MASQUE (HTTP/2 first) -> Psiphon (no WARP key/scan
-  needed) -> WARP WireGuard -> WARP over Psiphon -> Psiphon over WARP
-  -> Aether gool -> Xray profile; first mode whose tunnel verifiably
-  carries traffic wins.
-- **psiphon**: Psiphon alone (`--psiphon-only`), no WARP key and no
-  endpoint scan; CDN-fronted meek fallback stage. Exit region selectable.
-- **psiphon-warp**: Psiphon over WARP (PoW, like UAC SNI Spoofer's PoW
-  engine): MASQUE HTTP/2 base, Psiphon carried inside, exit is Psiphon.
-- **warp-psiphon**: WARP over Psiphon (`--psiphon-reverse`): key
-  registration and endpoint scan dial out through Psiphon, bypassing a
-  filtered registration API / scan on the local network.
-- **masque**: Aether core, WARP over MASQUE (HTTP/3, HTTP/2 fallback in
-  core). Key generation, device registration, endpoint scan and config
-  are fully automatic; identity persisted in app files (`aether/` dir).
-- **warp**: Aether core, WARP over WireGuard, same automation.
-- **aether**: Aether gool mode (WireGuard inside MASQUE via NAT64).
-- **xray**: user profiles vless/vmess/trojan/ss + subscription, ping test,
-  lowest-ping selection.
-
-Aether modes run the core as a local SOCKS5 (127.0.0.1:18191); Xray's TUN
-inbound forwards device traffic into it. The app is excluded from the TUN
-so core sockets do not loop. Exit IP/country/ping come from
-`cloudflare.com/cdn-cgi/trace` through the tunnel and refresh every 30 s.
-Speed test (ping/download/upload) uses speed.cloudflare.com through the
-tunnel when connected. Rescan (`--no-quick-reconnect`) and new-key
-(identity wipe + re-register) buttons are in the engines tab. Scan modes:
-turbo / balanced / thorough / verified / ironclad.
-
-## 2.3 LML-VPN order + probe fix + green theme
-
-User still could not connect on 2.2 and pointed at LML-VPN
-(https://github.com/nukesamp-crypto/LML-VPN, GPL-3.0). Its Android
-source tree is not in the repo (docs/BUILD.md); the desktop Aether
-engine (AetherST fork) was read as text. No code taken; idea credit in
-assets/licenses/LML-IDEA-CREDIT.txt and the guide tab. Techniques
-adopted / bugs fixed:
-- MASQUE order H2 -> H3 -> WG (LML auto), turbo scan + gfw noize +
-  fragment on stage 1, ironclad+dual-stack last; auto ladder starts
-  with MASQUE, Psiphon second.
-- Exit probe rewritten like LML's: raw HTTP CONNECT to the core's
-  --http-proxy (or raw SOCKS5 with domain-name addressing, so DNS
-  resolves inside the tunnel — v2.2's HttpURLConnection SOCKS probe
-  resolved names locally and could reject a healthy tunnel on
-  poisoned DNS), Cloudflare trace with warp=on/plus required for
-  WARP modes (warp=off = leak, rejected; Psiphon/Xray accept
-  warp=off), generate_204 fallbacks (cp.cloudflare.com, gstatic),
-  and acceptance of the core's own "tunnel validated (end-to-end)"
-  / "psiphon is ready" marker after a grace period when probe
-  destinations are blocked (gool requires the inner marker).
-- Free local ports per run for core SOCKS/HTTP/Psiphon (fixed
-  18191/18192 could be held by another VPN app -> core bind death).
-- No forced -4 (dual-stack stage added); --startup-secs 120 /
-  --validate-secs 25 instead of the core's tight 30/10 defaults.
-- Identity file names fixed to the core's identity_path(): WG =
-  aether.toml (v2.2 looked for aether-wg.toml, never existed, so WG
-  re-registered every connect), gool = aether-masque-gool.toml.
-- Early core death now reports exit code + last log line and is
-  classified in Persian (exec/bind/registration/endpoint).
-- New "تشخیص خودکار" in the log tab: executes both cores, checks
-  identity files, DNS, registration API by name and direct IP, TCP
-  to known MASQUE edges, UDP/DNS, local SOCKS bind; copy/share
-  report with no credentials.
-- Deep green background/cards/map, organized 2-column engine grid
-  with equal cells and centered 30dp icons, uniform 24dp icon rows
-  and nav icons.
-
-Tests: JVM unit 53/53 (13 new: trace parse/acceptance per mode,
-identity files, exec/bind failure classification, H2-first order).
-APK contents + extractNativeLibs=true verified, apksigner v2+v3.
-Not tested on a real device; user test order: diagnostics first,
-then Psiphon, then auto, send the diagnostics report if it fails.
-
-
-## 2.2 Psiphon + deeper scan/key fix
-
-User still could not find endpoint/key on 2.1 and asked for the Psiphon
-tunnel like UAC SNI Spoofer. Root findings/fixes:
-- The Aether v2.5.0 Android binary has the Psiphon flags but needs the
-  separate psiphon-tunnel-core binary; the official release tarballs ship
-  it under `pt/` and 2.1 did not bundle it. 2.2 bundles it unmodified as
-  `libpsiphon.so` (arm64+armv7, same checksum-verified tarballs) and
-  passes `--native-lib-dir` + `--psiphon-dir` on every core run.
-- TUN loop ruled out and kept safe: TUN is only established after the
-  tunnel verifiably carries traffic, and the app package is excluded via
-  addDisallowedApplication, so registration/scan sockets never enter it.
-- Registration now has a DNS-poisoning fallback attempt: dials a known
-  Cloudflare API address directly (`--api-address 162.159.137.105`) with
-  the real SNI/Host kept. warp-psiphon registers through Psiphon instead.
-- New in-app diagnostics page (لاگ tab): timestamped live log of key
-  registration, endpoint scan and Psiphon/WARP stages, copy/share, with
-  private keys/tokens/UUIDs masked (ScanPlan.maskLog).
-- No code taken from UAC (AGPL-3.0); PoW behaviour is implemented with
-  the Aether core's own --psiphon chain mode. Credit in guide + assets.
-
-## 2.1 scan/key fix
-
-v2.0 gave registration+scan one fixed 120 s budget and never enabled the
-core's filtered-network countermeasures, so on Iranian networks the scan
-was killed before finishing ("endpoint/key not found"). 2.1:
-- provisions the WARP identity as its own step (`--register` +
-  `--fragment`, one retry), skipped when a saved identity exists;
-- runs a staged fallback ladder per engine (cached endpoint/user scan ->
-  MASQUE over HTTP/2 TCP with fragmentation + gfw noize -> thorough/
-  ironclad), each stage with its own 90-240 s budget; auto mode caps at
-  two stages per engine;
-- always passes `--fragment` so the cloudflareclient.com SNI ClientHello
-  is fragmented (the core documents this for Iran);
-- shows live scan progress (stage, elapsed, core log line) and a precise
-  Persian failure explanation with a one-tap thorough rescan;
-- hand-drawn vector icon set, glass gradient cards, pulsing dotted map,
-  power-button stage-progress ring, smooth live sparkline charts.
-Staged fallback + live path idea inspired by UAC SNI Spoofer for Android
-(Floxu1, AGPL-3.0, https://github.com/Floxu1/UAC-SNI-Spoofer-Android);
-no code was taken from it. Credit ships in assets/licenses/ and the
-guide tab.
-
-## Cores and licenses
-
-- Aether v2.5.0, CluvexStudio, AGPL-3.0:
-  https://github.com/CluvexStudio/Aether — official Android release
-  binaries (`aether-android-arm64/armv7.tar.gz`), SHA-256 verified against
-  the release `.sha256` files, bundled unmodified as `libaether.so`.
-  Full AGPL text + third-party notices ship in the APK under
-  `assets/licenses/`; attribution and source link are in the guide tab.
-  This app's own source lives beside this README.
-- Xray core via AndroidLibXrayLite v26.12.22 (MPL-2.0):
-  https://github.com/2dust/AndroidLibXrayLite
-- Not affiliated with Cloudflare.
-
-## Build
-
-`KEYSTORE_PASS='...' ./build.sh` — the keystore password must be
-supplied via the `KEYSTORE_PASS` environment variable (never
-hardcoded in the script; the build stops with a clear error if it is
-unset). Defaults: JDK/SDK from `../vpn-app/toolchain`, build-tools 35
-from `../vpn-app-xray/android-sdk`, Xray classes/native libs from
-`../vpn-app-xray/xray`, Aether binaries from `./cores`. Toolchain
-paths can be overridden via `TOOLCHAIN`, `JAVA_HOME`, `BUILD_TOOLS`,
-`ANDROID_JAR`, `XRAY_DIR`, `KEYSTORE` and `OUTPUT_APK` environment
-variables. Output: `~/workspace/your_files/HamidVPN-Pro-v3.4.apk`.
-
-## Tests done
-
-- JVM unit tests 40/40 (25 prior + auto ladder starts with no-key
-  Psiphon, Psiphon stage plans, log masking): link parsing, VPN config generation, SOCKS-chain
-  config, flag/country, plus the 2.1 ScanPlan ladder (fragment/h2/
-  ironclad stages, growing budgets, auto cap, register targets, identity
-  file name, Persian progress/failure classification).
-- Every new core flag (--register/--fragment/--h2/--noize/ironclad scan)
-  verified against the Aether v2.5.0 CLI source in research/aether.
-- Sandbox end-to-end with the official Aether v2.5.0 linux binary:
-  automatic MASQUE identity provisioning succeeded (key generation,
-  device registration, MASQUE key enrollment, WARP enabled, identity
-  saved). Endpoint scan could not complete in the sandbox because its
-  egress proxy blocks direct UDP; on a real network the same core scans
-  and connects (that is its normal mode of operation).
-- APK signature verified (v2+v3); contents inspected; no user credential
-  or config bundled.
-- Sandbox Psiphon-only run with the official Aether v2.5.0 linux binary:
-  core found and launched psiphon-tunnel-core and began connecting, but
-  the sandbox egress proxy breaks Psiphon's server-list TLS download, so
-  no tunnel could complete here (environment limit, not app code).
-- Not tested: real Android device/emulator (none available), so TUN
-  establishment, Aether process exec from nativeLibraryDir, and the UI
-  were not exercised on-device. First connect on the user's phone is the
-  final confirmation.
+<div align="center">
+
+# ⬡ Hex Pro VPN
+
+### وی‌پی‌ان اندرویدی فارسی و متن‌باز — چند موتور اتصال، بدون اشتراک، بدون سرور شخصی
+
+**یک دکمه بزن، وصل شو.** انتخاب هوشمند بهترین مسیر را برای شبکه‌ات پیدا می‌کند؛
+اگر خواستی، خودت موتور، کشور و پروتکل را انتخاب کن.
+
+[![Android](https://img.shields.io/badge/Android-7.0%2B-3DDC84?logo=android&logoColor=white)](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/qashqaeihamid6-ai/Hex-Pro-VPN?color=9061FF&label=آخرین%20نسخه)](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/qashqaeihamid6-ai/Hex-Pro-VPN/total?color=35E9BB&label=دانلود)](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/qashqaeihamid6-ai/Hex-Pro-VPN/ci.yml?label=CI)](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/actions)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Telegram](https://img.shields.io/badge/Telegram-@hexprovpn-26A5E4?logo=telegram&logoColor=white)](https://t.me/hexprovpn)
+
+[⬇️ دانلود آخرین نسخه](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases/latest) ·
+[📣 کانال تلگرام](https://t.me/hexprovpn) ·
+[🐛 گزارش مشکل](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/issues) ·
+[English](#-english)
+
+</div>
+
+---
+
+## ✨ چرا Hex Pro VPN؟
+
+- **بدون اشتراک و بدون سرور شخصی** — نه اکانت می‌خواهی، نه کانفیگ آماده؛ کلید و مسیر اتصال خودکار ساخته می‌شود.
+- **چند موتور واقعی، نه حالت نمایشی** — WARP، سایفون، فایرفاکس و Xray، هر کدام با هسته‌ی واقعی خودش.
+- **انتخاب هوشمند** — اپ مسیرها را به‌ترتیب امتحان می‌کند، خروجی را راستی‌آزمایی می‌کند و اولین مسیری که واقعاً ترافیک رد کند را نگه می‌دارد. مسیر موفق هر شبکه (وای‌فای/موبایل) یاد گرفته می‌شود تا اتصال بعدی سریع‌تر باشد.
+- **رابط فارسی راست‌چین** با انگلیسی قابل انتخاب، تم تیره/روشن/AMOLED و رنگ دلخواه.
+- **حریم خصوصی جدی** — بدون تبلیغ، بدون ردیاب، بدون حساب کاربری اجباری؛ کلیدها و پروفایل‌ها فقط روی گوشی خودت می‌مانند.
+
+## 🚀 موتورهای اتصال
+
+| موتور | مسیر | مناسب برای |
+|---|---|---|
+| 🧠 **انتخاب هوشمند** | بهترین مسیر موجود، خودکار | بیشتر وقت‌ها؛ فقط دکمه را بزن |
+| ☁️ **WARP · MASQUE** | Cloudflare WARP روی HTTP/3 و HTTP/2 | سرعت بالا روی شبکه‌های بازتر |
+| ☁️ **WARP · WireGuard** | Cloudflare WARP روی WireGuard | پایداری و مصرف باتری کمتر |
+| 🌀 **سایفون (Psiphon)** | سایفون تنها، ۲۴ کشور خروجی | شبکه‌های فیلترشده، بدون نیاز به کلید |
+| 🔗 **سایفون روی WARP** | سایفون داخل تونل WARP | عبور از فیلتر سخت‌تر با خروجی سایفون |
+| 🔗 **WARP روی سایفون** | ثبت‌نام و اسکن WARP از مسیر سایفون | وقتی ثبت‌نام WARP مستقیم مسدود است |
+| 🦊 **فایرفاکس** | Mozilla VPN با حساب خودت، ۳۳ کشور | خروجی کشور مشخص با حساب موزیلا |
+| 🧩 **Xray** | پروفایل‌های خودت: VLESS / VMess / Trojan / Shadowsocks | کانفیگ و اشتراک شخصی |
+
+> در صفحه‌ی خانه همیشه می‌بینی دقیقاً با کدام موتور و پروتکل وصل شده‌ای و IP خروجی‌ات چیست.
+
+## 🎛️ امکانات
+
+- ⚡ **اتصال سریع‌تر** — مسیر گرم (peer-first)، حافظه‌ی مسیر موفق هر شبکه و اسکن هوشمند اندپوینت
+- 📶 **سرعت زنده** — آپلینک/دانلینک لحظه‌ای و حجم مصرف نشست روی صفحه‌ی خانه
+- 🦊 **تب اختصاصی فایرفاکس** — ورود با حساب موزیلا (ایمیل یا گوگل)، فعال‌سازی خودکار، انتخاب کشور با پینگ زنده
+- 🌀 **سایفون حرفه‌ای** — انتخاب پروتکل (meek/CDN/مستقیم/QUIC)، حالت Beast Mode و ۲۴ منطقه‌ی خروجی
+- 🧩 **اشتراک‌های Xray** — لینک اشتراک اضافه کن؛ بعد از هر اتصال موفق خودکار به‌روز می‌شوند و بهترین پینگ انتخاب می‌شود. اسکن QR هم دارد
+- 🎨 **ظاهر دلخواه** — تم تیره، روشن و AMOLED، چهار رنگ تأکیدی، ویجت صفحه‌ی خانه و کاشی تنظیمات سریع
+- 🕶️ **حالت مخفی** — آیکن و نام اپ را به «یادداشت‌ها» تغییر بده
+- 📊 **تاریخچه و عیب‌یابی** — سابقه‌ی اتصال‌ها، تست سرعت، گزارش تشخیص خودکار قابل اشتراک (بدون اطلاعات حساس)
+- 🔐 **پشتیبان رمزگذاری‌شده** از پروفایل‌ها (AES-256-GCM با کلید سخت‌افزاری اندروید)
+- 🌐 **فارسی پیش‌فرض**، انگلیسی کامل با یک لمس
+
+## 📸 نما
+
+<!-- اسکرین‌شات‌ها اینجا قرار می‌گیرند: docs/screenshots/ -->
+
+| خانه | انتخاب موتور | فایرفاکس |
+|:---:|:---:|:---:|
+| _به‌زودی_ | _به‌زودی_ | _به‌زودی_ |
+
+## ⬇️ دانلود و نصب
+
+1. از [صفحه‌ی Releases](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases/latest) آخرین فایل `Hex-Pro-VPN-vX.Y.apk` را دانلود کن.
+2. فایل را باز و نصب کن (اگر اندروید پرسید، اجازه‌ی نصب از این منبع را بده).
+3. اپ را باز کن، روی دکمه‌ی اتصال بزن و اجازه‌ی VPN اندروید را تأیید کن. تمام! 🎉
+
+- نیازمندی: اندروید ۷.۰ یا بالاتر (arm64 و armv7)
+- هر نسخه روی نسخه‌ی قبلی نصب می‌شود و تنظیمات و کلیدهایت حفظ می‌شوند.
+- آخرین نسخه‌ی منتشرشده در GitHub و آموزش‌ها در [کانال تلگرام](https://t.me/hexprovpn) اعلام می‌شود.
+
+## 🧭 راهنمای سریع
+
+- **اتصال هوشمند:** در خانه «انتخاب هوشمند» را نگه دار و دکمه‌ی بزرگ را بزن.
+- **انتخاب دستی:** روی کارت «موتور اتصال» بزن، خانواده‌ی موتور و گزینه‌اش را انتخاب کن و «تأیید انتخاب» را بزن.
+- **فایرفاکس:** از تب فایرفاکس با حساب موزیلای خودت وارد شو (حساب نداری؟ همان‌جا بساز)، کشور را انتخاب کن و وصل شو.
+- **کانفیگ شخصی:** در تب پروفایل‌ها لینک کانفیگ یا اشتراک را بچسبان یا QR را اسکن کن؛ پینگ بگیر و بهترین را انتخاب کن.
+- **وصل نشد؟** موتور سایفون را امتحان کن؛ اگر باز نشد، از ابزارها «گزارش تشخیص» را بساز و در [Issues](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/issues) یا کانال بفرست.
+
+## 🔒 حریم خصوصی
+
+- هیچ داده‌ای به سرور ما نمی‌رود؛ اصلاً سروری نداریم. ترافیک فقط از مسیر موتوری می‌رود که خودت انتخاب کرده‌ای.
+- کلیدهای WARP، توکن موزیلا و پروفایل‌های Xray فقط در حافظه‌ی داخلی اپ روی گوشی تو ذخیره می‌شوند؛ توکن موزیلا با کلید Android Keystore رمز می‌شود.
+- گزارش تشخیص قبل از اشتراک، کلیدها و توکن‌ها را ماسک می‌کند.
+- اپ خودش از تونل خودش مستثناست تا هسته‌ها لوپ نشوند؛ بقیه‌ی ترافیک دستگاه از تونل می‌گذرد و خروجی قبل از نمایش «متصل» راستی‌آزمایی می‌شود.
+
+## 🛠️ ساخت از سورس
+
+```sh
+./scripts/fetch-deps.sh        # دریافت هسته‌ها و کتابخانه‌ها با SHA-256 پین‌شده
+KEYSTORE_PASS='...' ./build.sh # تست‌ها + ساخت APK با کلید خودت
+```
+
+جزئیات کامل در [docs/BUILD.md](docs/BUILD.md). تست‌های JVM قبل از هر ساخت خودکار اجرا می‌شوند و CI روی هر پوش، کامپایل و تست را بررسی می‌کند.
+
+## 🙏 اعتبارها و لایسنس‌ها
+
+این پروژه روی شانه‌ی پروژه‌های متن‌باز ایستاده است؛ متن کامل در [`assets/licenses/THIRD-PARTY-NOTICES.txt`](assets/licenses/THIRD-PARTY-NOTICES.txt):
+
+| جزء | لایسنس |
+|---|---|
+| [Aether](https://github.com/CluvexStudio/Aether) (هسته‌ی WARP/سایفون) | AGPL-3.0 |
+| [Psiphon Tunnel Core](https://github.com/Psiphon-Labs/psiphon-tunnel-core) | GPL-3.0 |
+| [Xray-core](https://github.com/XTLS/Xray-core) via [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite) | MPL-2.0 |
+| [ZXing](https://github.com/zxing/zxing) · AndroidX WebKit | Apache-2.0 |
+| پروتکل فایرفاکس: بازپیاده‌سازی بومی بر اساس [foxhole-vpn](https://github.com/DierCohen/foxhole-vpn) | MIT |
+
+از ایده‌های پروژه‌های arman-vpn-client، LML-VPN، MLM-VPN، UAC SNI Spoofer و shirokhorshid-android هم با ذکر اعتبار استفاده شده؛ کدی از آن‌ها کپی نشده است.
+
+> ⚠️ نکته‌ی لایسنس: سورس خود اپ MIT است، اما APK شامل باینری‌های AGPL/GPL (Aether و Psiphon) می‌شود؛ هماهنگ‌کردن لایسنس کل توزیع تصمیم باز مالک پروژه است و در فایل notices شفاف ثبت شده.
+>
+> این اپ رسمی نیست و وابسته به Cloudflare، Mozilla یا Psiphon Inc. نیست. استفاده از حساب موزیلا در اپ غیررسمی ممکن است با شرایط استفاده‌ی موزیلا ناسازگار باشد؛ با مسئولیت خودت استفاده کن.
+
+سورس خود پروژه تحت [MIT License](LICENSE) منتشر می‌شود.
+
+## ❓ پرسش‌های پرتکرار
+
+**رایگان است؟** بله، کاملاً؛ نه اشتراک، نه تبلیغ، نه نسخه‌ی پولی.
+
+**حساب کاربری می‌خواهد؟** نه؛ فقط موتور فایرفاکس به حساب موزیلای خودت نیاز دارد.
+
+**چرا اولین اتصال طول می‌کشد؟** کلید ساخته و بهترین مسیر اسکن می‌شود؛ اتصال‌های بعدی از حافظه‌ی همان شبکه استفاده می‌کنند و سریع‌ترند.
+
+**روی وای‌فای وصل می‌شود ولی روی موبایل نه (یا برعکس)؟** فیلتر هر شبکه فرق می‌کند؛ انتخاب هوشمند برای هر شبکه مسیر خودش را یاد می‌گیرد. سایفون معمولاً روی موبایل مطمئن‌ترین است.
+
+**IP خروجی ایران نشان می‌دهد؟** خروجی WARP از نزدیک‌ترین مرکز Cloudflare می‌آید و ممکن است ایران باشد؛ برای خروجی کشور دیگر سایفون یا فایرفاکس را انتخاب کن.
+
+---
+
+<div align="center">
+
+ساخته‌شده با ❤️ توسط **Hamid Qashqaei** · © Hamid Qashqaei
+
+[⬇️ دانلود](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases/latest) · [📣 تلگرام](https://t.me/hexprovpn) · [🐛 گزارش مشکل](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/issues)
+
+</div>
+
+---
+
+## 🌍 English
+
+**Hex Pro VPN** is a free, open-source Android VPN with a Persian-first (RTL) interface and full English option. No subscription, no personal server, no account required — keys and routes are provisioned automatically.
+
+**Engines:** Smart auto-selection (verified exit, per-network memory), Cloudflare WARP over MASQUE (HTTP/3 + HTTP/2) and WireGuard, Psiphon (24 exit regions, protocol choice, Beast Mode), Psiphon-over-WARP and WARP-over-Psiphon chaining, Firefox/Mozilla VPN with your own account (33 countries, live ping), and Xray with your own profiles/subscriptions (VLESS/VMess/Trojan/Shadowsocks, QR import, auto-refresh after every successful connection, best-ping selection).
+
+**Highlights:** live uplink/downlink rates, dark/light/AMOLED themes with accent colors, home widget + Quick Settings tile, stealth launcher icon, connection history, one-tap diagnostics report (secrets masked), encrypted profile backup, Android 7.0+ (arm64/armv7).
+
+**Download:** grab the latest APK from [Releases](https://github.com/qashqaeihamid6-ai/Hex-Pro-VPN/releases/latest), install it, tap connect, approve the Android VPN permission. Updates install over previous versions keeping your data.
+
+**Build:** `./scripts/fetch-deps.sh` then `KEYSTORE_PASS='...' ./build.sh` — see [docs/BUILD.md](docs/BUILD.md). JVM tests run before every build; CI compiles and tests on each push.
+
+**Privacy:** no ads, no trackers, no backend of ours. Keys, tokens and profiles stay on your device (Mozilla token wrapped with Android Keystore). Traffic goes only through the engine you choose, and the exit is verified before the app shows "connected".
+
+**Credits & licenses:** Aether (AGPL-3.0), Psiphon Tunnel Core (GPL-3.0), Xray-core via AndroidLibXrayLite (MPL-2.0), ZXing & AndroidX WebKit (Apache-2.0), Firefox protocol natively reimplemented based on foxhole-vpn (MIT). Ideas credited to arman-vpn-client, LML-VPN, MLM-VPN, UAC SNI Spoofer and shirokhorshid-android; no code copied. Full notices in [`assets/licenses/THIRD-PARTY-NOTICES.txt`](assets/licenses/THIRD-PARTY-NOTICES.txt). Note: the app's own source is MIT while the APK bundles AGPL/GPL binaries — aligning the whole distribution's license is an open owner decision, documented in the notices file. Unofficial project; not affiliated with Cloudflare, Mozilla or Psiphon Inc.
+
+**Changelog:** full per-version history lives in [docs/CHANGELOG.md](docs/CHANGELOG.md).
