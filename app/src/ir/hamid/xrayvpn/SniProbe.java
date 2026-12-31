@@ -46,15 +46,29 @@ public final class SniProbe {
         return rememberedSni == null || rememberedSni.trim().isEmpty();
     }
 
-    /** Probe one name; true if TLS handshake completes. */
+    /**
+     * Probe one name; true if the filter lets the TLS handshake
+     * reach a real server. HTTPS endpoint identification is ON
+     * (v4.5) against the SNI name (or the gateway IP for empty
+     * SNI): a handshake that completes is fully verified. Fronting
+     * names (e.g. snapp.ir) are not the gateway's identity, so the
+     * gateway legitimately presents a CA-valid certificate for a
+     * different name — that CertificateException still proves the
+     * SNI passed the filter and a real TLS server answered, which
+     * is all this probe decides. No application data is ever sent
+     * and no trust decision is made from the probe result; the
+     * actual MASQUE connection does its own verification.
+     */
     public static boolean probeOne(String gateway, String sni, int timeoutMs) {
         Socket raw = new Socket();
         try {
             raw.connect(new InetSocketAddress(gateway, 443), timeoutMs);
             raw.setSoTimeout(timeoutMs);
             SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-            SSLSocket tls = (SSLSocket) f.createSocket(raw, gateway, 443, true);
+            String peerHost = (sni != null && !sni.isEmpty()) ? sni : gateway;
+            SSLSocket tls = (SSLSocket) f.createSocket(raw, peerHost, 443, true);
             SSLParameters p = tls.getSSLParameters();
+            p.setEndpointIdentificationAlgorithm("HTTPS");
             if (sni != null && !sni.isEmpty()) {
                 p.setServerNames(java.util.Collections.singletonList(
                         new SNIHostName(sni)));
@@ -67,8 +81,49 @@ public final class SniProbe {
             tls.startHandshake();
             tls.close();
             return true;
+        } catch (javax.net.ssl.SSLHandshakeException e) {
+            try { raw.close(); } catch (Exception ignored) {}
+            // Cert-name mismatch (fronting) = server reached, SNI
+            // passed. Any other handshake failure = cut/blocked.
+            for (Throwable t = e; t != null; t = t.getCause()) {
+                if (t instanceof java.security.cert.CertificateException) {
+                    return true;
+                }
+            }
+            return false;
         } catch (Exception e) {
             try { raw.close(); } catch (Exception ignored) {}
+            return false;
+        }
+    }
+
+    /**
+     * Cheap warm-cache canary (v4.6): one TCP connect to the warm
+     * peer, no TLS, no data. Only meaningful for the H2 (TCP)
+     * transport — H3/WG are UDP and a TCP answer says nothing
+     * about them, so callers skip the canary there and trust the
+     * warm stage's own short cap. A dead canary saves the whole
+     * warm-stage budget; a live one proves reachability only,
+     * never that traffic will pass (that is probeTunnel's job).
+     */
+    public static boolean canaryTcp(String peer, int timeoutMs) {
+        if (!ScanPlan.isValidPeer(peer)) return false;
+        String p = peer.trim();
+        int colon = p.lastIndexOf(':');
+        String host = p.substring(0, colon);
+        if (host.startsWith("[") && host.endsWith("]")) {
+            host = host.substring(1, host.length() - 1);
+        }
+        int port;
+        try {
+            port = Integer.parseInt(p.substring(colon + 1));
+        } catch (NumberFormatException e) {
+            return false;
+        }
+        try (Socket sock = new Socket()) {
+            sock.connect(new InetSocketAddress(host, port), timeoutMs);
+            return sock.isConnected();
+        } catch (Exception e) {
             return false;
         }
     }

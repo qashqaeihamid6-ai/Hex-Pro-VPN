@@ -40,6 +40,11 @@ public class NetUtil {
         c.setConnectTimeout(timeoutMs);
         c.setReadTimeout(timeoutMs);
         c.setRequestProperty("User-Agent", "HamidVPN-Pro/2.0");
+        // Identity encoding: speed/trace byte counts must be wire
+        // bytes, not gzip-decoded bytes (v4.5).
+        c.setRequestProperty("Accept-Encoding", "identity");
+        c.setRequestProperty("Cache-Control", "no-cache");
+        c.setUseCaches(false);
         return c;
     }
 
@@ -54,13 +59,87 @@ public class NetUtil {
      * (unlike a generate_204, which proves reachability only; see
      * exitReachable204).
      */
+    /** Trace failure kinds (v4.5): why the exit check failed. */
+    public static final String TRACE_SOCKS_FAILURE = "socks";
+    public static final String TRACE_HOST_BLOCKED = "host";
+    public static final String TRACE_TUNNEL_FAILURE = "tunnel";
+
+    public static class TraceException extends Exception {
+        public final String kind;
+        TraceException(String kind, String message, Throwable cause) {
+            super(message, cause);
+            this.kind = kind;
+        }
+    }
+
+    /**
+     * Classify a trace failure (pure, unit-testable). A refused /
+     * unauthenticated LOCAL SOCKS proxy means the tunnel core is
+     * down: retrying the same dead proxy against another hostname
+     * only wastes the timeout budget, so trace() does not retry.
+     * DNS/SSL/HTTP failures point at the trace hostname itself
+     * (blocked SNI, poisoned DNS, filtering page): the 1.1.1.1
+     * literal retry is exactly the distinguishing test. Timeouts /
+     * resets with a live SOCKS listener are ambiguous (DPI drop of
+     * the hostname vs dead tunnel) and also get the short literal
+     * retry, classified tunnel if that fails too.
+     */
+    public static String classifyTraceFailure(Throwable e, int socksPort) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String msg = String.valueOf(t.getMessage()).toLowerCase(Locale.US);
+            if (socksPort > 0 && (t instanceof java.net.ConnectException
+                    || msg.contains("socks") || msg.contains("proxy")
+                    || msg.contains("authentication failed"))) {
+                return TRACE_SOCKS_FAILURE;
+            }
+            if (t instanceof java.net.UnknownHostException
+                    || t instanceof javax.net.ssl.SSLException
+                    || msg.startsWith("http ")) {
+                return TRACE_HOST_BLOCKED;
+            }
+        }
+        return TRACE_TUNNEL_FAILURE;
+    }
+
     public static Trace trace(int socksPort, int timeoutMs) throws Exception {
+        return trace(socksPort, timeoutMs, null, null);
+    }
+
+    /** trace with explicit SOCKS credentials (null = ChainAuth). */
+    public static Trace trace(int socksPort, int timeoutMs,
+                              String user, String pass) throws Exception {
+        ChainAuth.installAuthenticator();
+        ChainAuth.setThreadCredentials(user, pass);
+        try {
+            return traceInternal(socksPort, timeoutMs);
+        } finally {
+            ChainAuth.clearThreadCredentials();
+        }
+    }
+
+    private static Trace traceInternal(int socksPort, int timeoutMs)
+            throws Exception {
         try {
             return traceFrom("https://www.cloudflare.com/cdn-cgi/trace",
                     socksPort, timeoutMs);
         } catch (Exception primary) {
-            return traceFrom("https://1.1.1.1/cdn-cgi/trace",
-                    socksPort, Math.min(timeoutMs, 4000));
+            String kind = classifyTraceFailure(primary, socksPort);
+            if (TRACE_SOCKS_FAILURE.equals(kind)) {
+                // Local SOCKS/core down: no wasteful retry through
+                // the same dead proxy.
+                throw new TraceException(kind,
+                        "local SOCKS proxy unavailable: " + primary, primary);
+            }
+            try {
+                return traceFrom("https://1.1.1.1/cdn-cgi/trace",
+                        socksPort, Math.min(timeoutMs, 3000));
+            } catch (Exception retry) {
+                String retryKind = classifyTraceFailure(retry, socksPort);
+                throw new TraceException(
+                        TRACE_SOCKS_FAILURE.equals(retryKind)
+                                ? retryKind : kind,
+                        "trace failed (" + kind + "): " + retry, retry);
+            }
         }
     }
 
@@ -68,6 +147,11 @@ public class NetUtil {
             throws Exception {
         long t0 = System.nanoTime();
         HttpURLConnection c = open(url, socksPort, timeoutMs);
+        int code = c.getResponseCode();
+        if (code >= 400) {
+            c.disconnect();
+            throw new Exception("HTTP " + code + " from trace host");
+        }
         Map<String, String> kv = new HashMap<>();
         try (BufferedReader r = new BufferedReader(
                 new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
@@ -165,9 +249,17 @@ public class NetUtil {
      *  path skips them once the core validated the tunnel itself). */
     public static Trace probeTunnel(String mode, int httpPort, int socksPort,
                                     int timeoutMs, boolean fallbacks) {
+        return probeTunnel(mode, httpPort, socksPort, timeoutMs, fallbacks,
+                null, null);
+    }
+
+    /** probeTunnel with explicit SOCKS credentials (null = ChainAuth). */
+    public static Trace probeTunnel(String mode, int httpPort, int socksPort,
+                                    int timeoutMs, boolean fallbacks,
+                                    String user, String pass) {
         long t0 = System.nanoTime();
         String body = httpsGet(httpPort, socksPort, "www.cloudflare.com",
-                "/cdn-cgi/trace", Math.min(timeoutMs, 6000));
+                "/cdn-cgi/trace", Math.min(timeoutMs, 6000), user, pass);
         Trace t = parseTrace(body);
         if (t != null) {
             t.pingMs = (System.nanoTime() - t0) / 1000000L;
@@ -186,7 +278,7 @@ public class NetUtil {
                 {"www.gstatic.com", "/generate_204"}};
         for (String[] f : fallbackHosts) {
             String r = httpsGet(httpPort, socksPort, f[0], f[1],
-                    Math.min(timeoutMs, 6000));
+                    Math.min(timeoutMs, 6000), user, pass);
             if (r != null && r.startsWith("HTTP/1.") && r.contains(" 204")) {
                 Trace ok = new Trace();
                 ok.verification = "https";
@@ -200,6 +292,12 @@ public class NetUtil {
     /** HTTPS GET through the local HTTP-CONNECT or SOCKS5 proxy. */
     static String httpsGet(int httpPort, int socksPort, String host,
                            String path, int timeoutMs) {
+        return httpsGet(httpPort, socksPort, host, path, timeoutMs, null, null);
+    }
+
+    static String httpsGet(int httpPort, int socksPort, String host,
+                           String path, int timeoutMs,
+                           String user, String pass) {
         Socket raw = null;
         try {
             raw = new Socket();
@@ -215,11 +313,35 @@ public class NetUtil {
                 String head = readHead(in);
                 if (head == null || !head.contains(" 200")) return null;
             } else {
-                // SOCKS5, domain-name address type: DNS inside the tunnel.
-                out.write(new byte[]{5, 1, 0});
+                // SOCKS5, domain-name address type: DNS inside the
+                // tunnel. Offer noauth AND username/password (v4.5):
+                // our own Xray SOCKS inbound now requires ChainAuth
+                // credentials, while the Aether/Firefox chained
+                // servers are noauth and simply pick method 0.
+                out.write(new byte[]{5, 2, 0, 2});
                 out.flush();
                 byte[] hello = readN(in, 2);
-                if (hello == null || hello[0] != 5 || hello[1] != 0) return null;
+                if (hello == null || hello[0] != 5) return null;
+                if (hello[1] == 2) {
+                    String credUser = (user != null && !user.isEmpty())
+                            ? user : ChainAuth.user();
+                    String credPass = (user != null && !user.isEmpty())
+                            ? (pass == null ? "" : pass) : ChainAuth.pass();
+                    byte[] u = credUser.getBytes(StandardCharsets.UTF_8);
+                    byte[] pw = credPass.getBytes(StandardCharsets.UTF_8);
+                    ByteArrayOutputStream auth = new ByteArrayOutputStream();
+                    auth.write(1); // RFC 1929 sub-negotiation version
+                    auth.write(u.length); auth.write(u);
+                    auth.write(pw.length); auth.write(pw);
+                    out.write(auth.toByteArray());
+                    out.flush();
+                    byte[] authRep = readN(in, 2);
+                    if (authRep == null || authRep[0] != 1 || authRep[1] != 0) {
+                        return null;
+                    }
+                } else if (hello[1] != 0) {
+                    return null; // 0xFF: no acceptable method
+                }
                 byte[] hb = host.getBytes(StandardCharsets.UTF_8);
                 ByteArrayOutputStream req = new ByteArrayOutputStream();
                 req.write(new byte[]{5, 1, 0, 3, (byte) hb.length});
@@ -337,6 +459,18 @@ public class NetUtil {
         void onProgress(double mbps);
     }
 
+    /**
+     * Content-Length sanity for the speed download (pure): a
+     * declared length far from what was requested means a filtering
+     * page / error body / compressed stream, not a speed sample.
+     * -1 (chunked, undeclared) is acceptable; the byte count read
+     * is checked separately.
+     */
+    public static boolean downloadLengthSane(long contentLength, int requested) {
+        if (contentLength < 0) return true;
+        return contentLength >= 100000 && contentLength <= requested * 2L;
+    }
+
     /** Download speed in Mbps from Cloudflare's speed endpoint. */
     public static double downloadMbps(int socksPort, Progress progress) throws Exception {
         int bytes = 10_000_000;
@@ -345,14 +479,30 @@ public class NetUtil {
         long total = 0;
         long t0 = System.nanoTime();
         byte[] buf = new byte[65536];
-        try (InputStream in = c.getInputStream()) {
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                total += n;
-                if (progress != null && total % (1024 * 1024) < 65536) {
-                    double sec = (System.nanoTime() - t0) / 1e9;
-                    if (sec > 0.2) progress.onProgress(total * 8.0 / sec / 1e6);
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new Exception(I18n.t("دانلود کامل نشد") + " HTTP " + code);
+            long declared = c.getContentLengthLong();
+            if (!downloadLengthSane(declared, bytes)) {
+                throw new Exception(I18n.t("دانلود کامل نشد")
+                        + " content-length=" + declared);
+            }
+            try (InputStream in = c.getInputStream()) {
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > bytes + 1024L * 1024L) break; // runaway body cap
+                    if (progress != null && total % (1024 * 1024) < 65536) {
+                        double sec = (System.nanoTime() - t0) / 1e9;
+                        if (sec > 0.2) progress.onProgress(total * 8.0 / sec / 1e6);
+                    }
                 }
+            }
+            // Truncated stream: EOF well before the declared length
+            // is a broken tunnel, not a (fake, inflated) speed.
+            if (declared > 0 && total < declared * 9 / 10) {
+                throw new Exception(I18n.t("دانلود کامل نشد")
+                        + " " + total + "/" + declared);
             }
         } finally {
             c.disconnect();
@@ -403,6 +553,39 @@ public class NetUtil {
             sb.appendCodePoint(0x1F1E6 + (ch - 'A'));
         }
         return sb.toString();
+    }
+
+    /**
+     * v4.9 hide-IP eye: mask an exit IP for display (screenshots,
+     * shoulder-surfing). IPv4 keeps its shape with every octet
+     * hidden; IPv6 collapses to a fixed mask. Empty stays empty;
+     * anything unrecognised is fully masked, never shown raw.
+     */
+    public static String maskIp(String ip) {
+        if (ip == null || ip.trim().isEmpty()) return "";
+        String v = ip.trim();
+        if (v.contains(":")) return "\u2022\u2022\u2022:\u2022\u2022\u2022:\u2022\u2022\u2022";
+        String[] parts = v.split("\\.");
+        if (parts.length == 4) {
+            for (String part : parts) {
+                if (part.isEmpty() || part.length() > 3) {
+                    return "\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022";
+                }
+                for (int i = 0; i < part.length(); i++) {
+                    if (!Character.isDigit(part.charAt(i))) {
+                        return "\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022";
+                    }
+                }
+            }
+            return "\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022.\u2022\u2022\u2022";
+        }
+        return "\u2022\u2022\u2022";
+    }
+
+    /** Display form of an exit IP honouring the hide-IP toggle. */
+    public static String displayIp(String ip, boolean hidden) {
+        if (ip == null || ip.isEmpty()) return "";
+        return hidden ? maskIp(ip) : ip;
     }
 
     public static String countryFa(String loc) {

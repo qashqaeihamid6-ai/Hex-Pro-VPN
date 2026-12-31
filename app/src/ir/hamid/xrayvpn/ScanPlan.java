@@ -26,6 +26,20 @@ public final class ScanPlan {
         public final String labelFa;
         public final List<String> extraArgs;
         public final long timeoutMs;
+        /** Core budgets for this stage (v4.6, verified flags in the
+         *  bundled cli.rs: --startup-secs default 30,
+         *  --validate-secs default 10). Peer stages dial one known
+         *  gateway, so 10/6 is plenty; scan stages get 20/10. The
+         *  old global 45/12 taxed every failed stage. */
+        public int startupSecs = 20;
+        public int validateSecs = 10;
+        /** --peer target of a peer-first stage, "" for scan stages. */
+        public String peer = "";
+        /** Transport this stage dials: h2|h3|wg|"" (scan decides). */
+        public String transport = "";
+        /** Warm-cache SNI must not be overwritten by the SNI probe
+         *  winner replacement in the service. */
+        public boolean sniLocked = false;
 
         Stage(String labelFa, long timeoutMs, String... args) {
             this.labelFa = labelFa;
@@ -33,9 +47,39 @@ public final class ScanPlan {
             this.extraArgs = new ArrayList<>();
             for (String a : args) extraArgs.add(a);
         }
+
+        Stage peerStage(String peer, String transport) {
+            this.peer = peer == null ? "" : peer;
+            this.transport = transport == null ? "" : transport;
+            this.startupSecs = 10;
+            this.validateSecs = 6;
+            return this;
+        }
+
+        /** SNI this stage will send (single name only; a comma list
+         *  means the core picks, so report ""). */
+        public String sniArg() {
+            int i = extraArgs.indexOf("--masque-sni");
+            if (i < 0 || i + 1 >= extraArgs.size()) return "";
+            String v = extraArgs.get(i + 1);
+            return v.contains(",") ? "" : v;
+        }
     }
 
     private ScanPlan() {
+    }
+
+    /**
+     * v4.6: the standalone Aether (gool) engine selection is
+     * removed — the Aether core still powers WARP MASQUE/WireGuard
+     * internally, it is just no longer a user-facing engine. A
+     * legacy stored/remembered "aether" (or "gool") maps safely
+     * to "masque" instead of breaking the connect.
+     */
+    public static String normalizeEngine(String engine) {
+        if (engine == null) return "";
+        String e = engine.trim();
+        return ("aether".equals(e) || "gool".equals(e)) ? "masque" : e;
     }
 
     /** Auto ladder: a no-WARP-key path first, so the user connects even
@@ -78,18 +122,19 @@ public final class ScanPlan {
             order.add("warp-psiphon");  // register+scan out through Psiphon
             order.add("masque");
             order.add("warp");
-            order.add("aether");
         } else {
             order.add("masque");
             order.add("warp");      // v2.9.2: WG proven on Wi-Fi where MASQUE finds no gateway
             order.add("psiphon");
             order.add("warp-psiphon");
             order.add("psiphon-warp");
-            order.add("aether");
         }
         if (hasXrayProfile) order.add("xray");
-        if (rememberedEngine != null && order.remove(rememberedEngine)) {
-            order.add(0, rememberedEngine);
+        // No aether/gool in the ladder (v4.6); a legacy remembered
+        // "aether" leads as masque instead.
+        String remembered = normalizeEngine(rememberedEngine);
+        if (!remembered.isEmpty() && order.remove(remembered)) {
+            order.add(0, remembered);
         }
         return order;
     }
@@ -133,22 +178,139 @@ public final class ScanPlan {
         String p = peer.trim();
         switch (mode) {
             case "masque":
+                // v4.6 short cap: a live gateway verifies in ~1 s;
+                // 15 s only ever paid for a dead one.
                 return new Stage(I18n.t("اتصال مستقیم به endpoint ذخیره‌شده"),
+                        8000, "--scan", "turbo", "--quick-reconnect",
+                        "--h2", "--dual", "--noize", "firewall",
+                        "--masque-sni", SniProbe.sniListArg(),
+                        "--peer", p).peerStage(p, "h2");
+            case "psiphon-warp":
+                // Psiphon leg adds ~3 s after MASQUE is up (field
+                // log), so the chain keeps a longer cap.
+                return new Stage(I18n.t("سایفون روی وارپ — endpoint ذخیره‌شده"),
                         15000, "--scan", "turbo", "--quick-reconnect",
                         "--h2", "--dual", "--noize", "firewall",
-                        "--peer", p);
-            case "psiphon-warp":
-                return new Stage(I18n.t("سایفون روی وارپ — endpoint ذخیره‌شده"),
-                        30000, "--scan", "turbo", "--quick-reconnect",
-                        "--h2", "--dual", "--noize", "firewall",
-                        "--peer", p);
+                        "--masque-sni", SniProbe.sniListArg(),
+                        "--peer", p).peerStage(p, "h2");
             case "warp":
                 return new Stage(I18n.t("اتصال مستقیم به endpoint ذخیره‌شده"),
-                        20000, "--scan", "turbo", "--quick-reconnect",
-                        "--dual", "--peer", p);
+                        8000, "--scan", "turbo", "--quick-reconnect",
+                        "--dual", "--peer", p).peerStage(p, "wg");
             default:
                 return null;
         }
+    }
+
+    /** Warm-cache stage: exact peer+transport+SNI that last carried
+     *  verified traffic on this network (v4.6). Shortest cap; if it
+     *  is stale the peer-first list follows immediately. */
+    public static Stage warmStage(String mode, WarpFast.Warm warm) {
+        if (warm == null || !isValidPeer(warm.peer)) return null;
+        String p = warm.peer.trim();
+        String transport = warm.transport.isEmpty()
+                ? ("warp".equals(mode) ? "wg" : "h2") : warm.transport;
+        List<String> args = new ArrayList<>();
+        args.add("--scan"); args.add("turbo");
+        args.add("--no-quick-reconnect");
+        if ("wg".equals(transport) || "warp".equals(mode)) {
+            args.add("--dual");
+        } else {
+            args.add("h3".equals(transport) ? "--h3" : "--h2");
+            args.add("--dual");
+            args.add("--noize"); args.add("firewall");
+            args.add("--masque-sni");
+            args.add(warm.sni.isEmpty() ? SniProbe.sniListArg() : warm.sni);
+        }
+        args.add("--peer"); args.add(p);
+        long cap = "psiphon-warp".equals(mode) ? 15000 : 6000;
+        Stage st = new Stage(I18n.t("اتصال سریع با endpoint تأییدشده‌ی اخیر"),
+                cap, args.toArray(new String[0]))
+                .peerStage(p, "warp".equals(mode) ? "wg" : transport);
+        st.sniLocked = !warm.sni.isEmpty();
+        return st;
+    }
+
+    /**
+     * Peer-first short list (v4.6): dial known gateways directly
+     * with --peer BEFORE any scan stage, so a cold connect no
+     * longer pays the core's 297-gateway MASQUE scan when a fixed
+     * gateway answers. Order: registration-assigned endpoint,
+     * then WarpFast.FIXED_PEERS (deduped against warm/remembered,
+     * which are staged earlier). Primary transport (per-network
+     * history, WarpFast.transportOrder) tries the first peers,
+     * the other transport retries the head of the list (H2 retry
+     * with --fragment), then port fallbacks/IPv6. Short caps: a
+     * dead peer costs seconds, not a scan budget. Auto mode gets
+     * a shorter list so the 120 s ladder budget survives for the
+     * Psiphon engines; manual gets the full list. Scan stages
+     * still follow unchanged as fallback.
+     */
+    public static List<Stage> peerFirstStages(String mode, String assignedPeer,
+                                              List<String> exclude,
+                                              List<String> transports,
+                                              boolean autoChain) {
+        List<Stage> out = new ArrayList<>();
+        if (!"masque".equals(mode) && !"psiphon-warp".equals(mode)
+                && !"warp".equals(mode)) {
+            return out;
+        }
+        List<String> peers = WarpFast.peerCandidates(assignedPeer, exclude);
+        if ("warp".equals(mode)) {
+            // WireGuard to a MASQUE gateway is a guess; try only
+            // the head of the list, then let the WG scan work.
+            int n = Math.min(autoChain ? 2 : 3, peers.size());
+            for (int i = 0; i < n; i++) {
+                String p = peers.get(i);
+                out.add(new Stage(I18n.t("اتصال مستقیم به endpoint شناخته‌شده"),
+                        7000, "--scan", "turbo", "--no-quick-reconnect",
+                        "--dual", "--peer", p).peerStage(p, "wg"));
+            }
+            return out;
+        }
+        String primary = transports != null && !transports.isEmpty()
+                ? transports.get(0) : "h2";
+        String secondary = "h2".equals(primary) ? "h3" : "h2";
+        long cap = "psiphon-warp".equals(mode) ? 15000 : 7000;
+        // Bounded totals: worst case ~28 s of peer dials in auto
+        // (inside the 120 s ladder), ~63 s manual masque, ~90 s
+        // manual psiphon-warp (chain cap is longer) before scan.
+        boolean chained = "psiphon-warp".equals(mode);
+        int primaryCount = Math.min(autoChain ? 3 : 4, peers.size());
+        int secondaryCount = Math.min(autoChain || chained ? 1 : 2,
+                peers.size());
+        for (int i = 0; i < primaryCount; i++) {
+            out.add(peerDialStage(mode, peers.get(i), primary, cap, false));
+        }
+        for (int i = 0; i < secondaryCount; i++) {
+            out.add(peerDialStage(mode, peers.get(i), secondary, cap, true));
+        }
+        if (!autoChain) {
+            int rest = Math.min(peers.size(), primaryCount + (chained ? 1 : 3));
+            for (int i = primaryCount; i < rest; i++) {
+                out.add(peerDialStage(mode, peers.get(i), primary, cap, false));
+            }
+        }
+        return out;
+    }
+
+    private static Stage peerDialStage(String mode, String peer,
+                                       String transport, long capMs,
+                                       boolean fragmentRetry) {
+        List<String> args = new ArrayList<>();
+        args.add("--scan"); args.add("turbo");
+        args.add("--no-quick-reconnect");
+        if (fragmentRetry && "h2".equals(transport)) args.add("--fragment");
+        args.add("h3".equals(transport) ? "--h3" : "--h2");
+        args.add("--dual");
+        args.add("--noize"); args.add("firewall");
+        args.add("--masque-sni"); args.add(SniProbe.sniListArg());
+        args.add("--peer"); args.add(peer);
+        String label = "psiphon-warp".equals(mode)
+                ? I18n.t("سایفون روی وارپ — endpoint شناخته‌شده")
+                : I18n.t("اتصال مستقیم به endpoint شناخته‌شده");
+        return new Stage(label, capMs, args.toArray(new String[0]))
+                .peerStage(peer, transport);
     }
 
     /**
@@ -167,10 +329,11 @@ public final class ScanPlan {
                 "162.159.199.1:443"};
         for (String peer : peers) {
             out.add(new Stage(I18n.t("اتصال مستقیم به endpoint شناخته‌شده"),
-                    "psiphon-warp".equals(mode) ? 20000 : 12000,
+                    "psiphon-warp".equals(mode) ? 15000 : 7000,
                     "--scan", "turbo", "--no-quick-reconnect",
                     "--h2", "--dual", "--noize", "firewall",
-                    "--peer", peer));
+                    "--masque-sni", SniProbe.sniListArg(),
+                    "--peer", peer).peerStage(peer, "h2"));
         }
         return out;
     }
@@ -255,7 +418,7 @@ public final class ScanPlan {
      * Psiphon exit-country choices {code, Persian label}; "" = auto.
      * Codes are ISO 3166-1 alpha-2, passed as --psiphon-region; the
      * Aether core uppercases and validates them (2 letters) and sets
-     * Psiphon's EgressRegion. All eight are in the egress list the
+     * Psiphon's EgressRegion. All of these are in the egress list the
      * core logged on the contact's phone (AT AU BE CA CH CZ DE DK ES
      * FR GB IE IN IT JP LT NL NO PL RO RS SE SG US). US/CA/FR/SE/CH
      * have fewer Psiphon servers, so a chosen region can take long or
@@ -263,12 +426,62 @@ public final class ScanPlan {
      * (v2.6) instead of hanging on the region.
      */
     public static String[][] psiphonRegions() {
+        // v4.9: the full egress list the core logged on the
+        // contact's phone (see above), not just the original
+        // eight. Order: auto, then the proven/common exits, then
+        // the rest alphabetically by code. A region with few
+        // servers still gets the bounded first pass + auto
+        // fallback, so picking a rare country cannot hang.
         return new String[][]{
                 {"", "خودکار (بهترین کشور موجود)"},
-                {"DE", "آلمان"}, {"GB", "بریتانیا"}, {"NL", "هلند"},
-                {"US", "آمریکا"}, {"CA", "کانادا"}, {"FR", "فرانسه"},
+                {"DE", "آلمان"}, {"NL", "هلند"}, {"GB", "بریتانیا"},
+                {"FR", "فرانسه"}, {"US", "آمریکا"}, {"CA", "کانادا"},
                 {"SE", "سوئد"}, {"CH", "سوئیس"},
+                {"AT", "اتریش"}, {"AU", "استرالیا"}, {"BE", "بلژیک"},
+                {"CZ", "چک"}, {"DK", "دانمارک"}, {"ES", "اسپانیا"},
+                {"IE", "ایرلند"}, {"IN", "هند"}, {"IT", "ایتالیا"},
+                {"JP", "ژاپن"}, {"LT", "لیتوانی"}, {"NO", "نروژ"},
+                {"PL", "لهستان"}, {"RO", "رومانی"}, {"RS", "صربستان"},
+                {"SG", "سنگاپور"},
         };
+    }
+
+    /** True when a stored region code is in the offered list. */
+    public static boolean isKnownRegion(String code) {
+        if (code == null || code.isEmpty()) return true; // auto
+        for (String[] r : psiphonRegions()) {
+            if (r[0].equals(code)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * v4.9 battery: exit-watchdog sleep between probes. Success
+     * keeps the proven 30 s cadence; consecutive failures back
+     * off 10 s -> 20 s -> 40 s -> 60 s cap instead of probing a
+     * dead tunnel every 10 s forever (each probe is a TLS
+     * handshake through the tunnel). Recovery is still detected
+     * within a minute, and the UI already shows unverified.
+     */
+    public static long watchdogSleepMs(int failures) {
+        if (failures <= 0) return 60000; // v5.1 battery: healthy exit re-check 60s
+        if (failures == 1) return 10000;
+        if (failures == 2) return 20000;
+        if (failures == 3) return 40000;
+        return 60000;
+    }
+
+    /**
+     * v4.9 battery: UI ticker cadence. Connecting needs 500 ms
+     * (stage timer/progress), a verified tunnel only changes its
+     * clock once a second (1000 ms), the log tab 1000 ms, and
+     * idle home 3000 ms (nothing on it changes faster).
+     */
+    public static long tickerDelayMs(boolean connecting, boolean running,
+                                     boolean logTab) {
+        if (connecting) return 500; // connect UX unchanged
+        if (running || logTab) return 2000; // v5.1 battery
+        return 5000;
     }
 
     /** Persian label for a Psiphon region code ("" = auto). */
@@ -292,9 +505,8 @@ public final class ScanPlan {
 
     /** Which identity --register should provision before scanning. */
     public static String registerTarget(String mode) {
-        switch (mode) {
+        switch (normalizeEngine(mode)) {
             case "warp": return "wg";
-            case "aether": return "gool";
             case "psiphon": return "";
             default: return "masque";
         }
@@ -308,6 +520,8 @@ public final class ScanPlan {
             // (v2.2 looked for aether-wg.toml, which never exists, so the
             // WireGuard identity check re-registered on every connect.)
             case "warp": return "aether.toml";
+            // Legacy gool identity name kept harmless if ever
+            // asked; no engine selects it since v4.6.
             case "aether": return "aether-masque-gool.toml";
             default: return "aether-masque.toml";
         }
@@ -328,6 +542,7 @@ public final class ScanPlan {
      */
     public static List<Stage> stages(String mode, String scan, boolean rescan,
                                      boolean autoChain) {
+        mode = normalizeEngine(mode); // legacy aether/gool -> masque
         String userScan = scan == null || scan.isEmpty() ? "balanced" : scan;
         List<Stage> all = new ArrayList<>();
         String quick = rescan ? "--no-quick-reconnect" : "--quick-reconnect";
@@ -370,10 +585,6 @@ public final class ScanPlan {
                     all.add(new Stage(I18n.t("اتصال با endpoint ذخیره‌شده یا اسکن ") + scanFa(ws),
                             budget("warp", ws, 40000), "--scan", ws, quick, "--dual"));
                     break;
-                case "aether":
-                    all.add(new Stage(I18n.t("اتصال gool با اسکن سریع"),
-                            75000, "--scan", "turbo", quick, "--dual"));
-                    break;
                 default: // masque v3.1 SNI-first (arman idea): default
                     // SNI gets cut ~20s in on Irancell; alternate names
                     // tunnel in 2-9s. Comma list: core picks per gateway.
@@ -413,18 +624,6 @@ public final class ScanPlan {
                         "--no-quick-reconnect", "--fragment", "--noize", "gfw"));
                 all.add(new Stage(I18n.t("اسکن تأییدی ironclad با پوشش حداکثری"),
                         budget("warp", "ironclad", 40000), "--scan", "ironclad",
-                        "--no-quick-reconnect", "--fragment", "--noize", "aggressive"));
-                break;
-            }
-            case "aether": {
-                String first = quickScan(userScan, "balanced");
-                all.add(new Stage(I18n.t("اتصال gool با اسکن ") + scanFa(first),
-                        budget("aether", first, 40000), "--scan", first, quick, "--fragment"));
-                all.add(new Stage(I18n.t("gool روی HTTP/2 (TCP) با فرگمنت و پوشش gfw"),
-                        budget("aether", "balanced", 60000), "--scan", "balanced",
-                        "--no-quick-reconnect", "--fragment", "--h2", "--noize", "gfw"));
-                all.add(new Stage(I18n.t("gool با اسکن ironclad و پوشش حداکثری"),
-                        budget("aether", "ironclad", 60000), "--scan", "ironclad",
                         "--no-quick-reconnect", "--fragment", "--noize", "aggressive"));
                 break;
             }
@@ -600,14 +799,37 @@ public final class ScanPlan {
 
     /**
      * Mask anything credential-shaped before a log line is shown/shared:
-     * private keys, tokens, UUIDs and long base64 blobs. IPs, endpoints,
-     * stage names and error text stay readable for diagnosis.
+     * Authorization/Cookie headers (whole value), Bearer/Basic/Hawk
+     * schemes, private keys, tokens, passwords, URL userinfo, UUIDs
+     * and long base64 blobs. IPs, endpoints, stage names and error
+     * text stay readable for diagnosis.
      */
     public static String maskLog(String line) {
         if (line == null) return "";
         String out = line;
-        out = out.replaceAll("(?i)(private[_-]?key|secret|token|password|authorization)"
-                + "(\\s*[:=]\\s*)\\S+", "$1$2***");
+        // Authorization / Proxy-Authorization / Cookie: mask the
+        // WHOLE value to end of line (v4.5, review P0-1). A Hawk
+        // header carries id/ts/nonce/mac fields and a Basic/Bearer
+        // value must not survive just because it is short or has
+        // spaces after the scheme.
+        out = out.replaceAll("(?i)\\b((?:proxy-)?authorization|cookie|set-cookie)"
+                + "(\\s*[:=]\\s*).+", "$1$2***");
+        // Auth schemes anywhere in the line, not only after a header
+        // name: "Bearer <token>", "Basic <base64>", and Hawk with
+        // its full field list to end of line.
+        out = out.replaceAll("(?i)\\b(Hawk)\\s+.+", "$1 ***");
+        out = out.replaceAll("(?i)\\b(Bearer|Basic)\\s+\\S+", "$1 ***");
+        // JSON-style "token": "value" (quoted key and value).
+        out = out.replaceAll("(?i)(\"(?:access[_-]?token|refresh[_-]?token|token|"
+                + "password|secret|api[_-]?key|client[_-]?secret|private[_-]?key|"
+                + "session|authorization)\"\\s*:\\s*\")[^\"]*(\")", "$1***$2");
+        // key=value / key: value, quoted or bare.
+        out = out.replaceAll("(?i)\\b(private[_-]?key|client[_-]?secret|secret|"
+                + "access[_-]?token|refresh[_-]?token|token|password|passwd|"
+                + "api[_-]?key|x-api-key|session)"
+                + "(\\s*[:=]\\s*)(\"[^\"]*\"|\\S+)", "$1$2***");
+        // URL userinfo credentials: scheme://user:pass@host
+        out = out.replaceAll("(?i)([a-z][a-z0-9+.-]*://)[^/@\\s]+@", "$1***@");
         out = out.replaceAll("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
                 + "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "***-uuid-***");
         out = out.replaceAll("[A-Za-z0-9+/=_-]{40,}", "***");

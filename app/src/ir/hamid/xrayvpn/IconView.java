@@ -61,6 +61,9 @@ public class IconView extends View {
     public static final int HEART_SCAN = 45;
     public static final int BOLT_OUTLINE = 46; // preview bolt, stroked
     public static final int SLIDERS2 = 47;     // preview two-line sliders
+    public static final int EYE = 48;          // show exit IP (v4.9)
+    public static final int EYE_OFF = 49;      // hide exit IP (v4.9)
+    public static final int HISTORY = 50;      // clock + rewind (v4.9)
 
     private int icon;
     private int color;
@@ -68,6 +71,9 @@ public class IconView extends View {
 
     public IconView(Context ctx, int icon, int color) {
         super(ctx);
+        // v4.5 a11y: icons are decorative; the parent button/row
+        // carries the contentDescription.
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         this.icon = icon;
         this.color = color;
         paint.setStyle(Paint.Style.STROKE);
@@ -567,6 +573,40 @@ public class IconView extends View {
                 heart.cubicTo(ox + 15.8f * u, oy + 8.6f * u, ox + 16.2f * u,
                         oy + 13.2f * u, ox + 12 * u, oy + 16.4f * u);
                 c.drawPath(heart, paint);
+                break;
+            }
+            case EYE:
+            case EYE_OFF: {
+                Path eye = new Path();
+                eye.moveTo(ox + 2.5f * u, oy + 12 * u);
+                eye.cubicTo(ox + 6 * u, oy + 6.5f * u, ox + 9 * u,
+                        oy + 5 * u, ox + 12 * u, oy + 5 * u);
+                eye.cubicTo(ox + 15 * u, oy + 5 * u, ox + 18 * u,
+                        oy + 6.5f * u, ox + 21.5f * u, oy + 12 * u);
+                eye.cubicTo(ox + 18 * u, oy + 17.5f * u, ox + 15 * u,
+                        oy + 19 * u, ox + 12 * u, oy + 19 * u);
+                eye.cubicTo(ox + 9 * u, oy + 19 * u, ox + 6 * u,
+                        oy + 17.5f * u, ox + 2.5f * u, oy + 12 * u);
+                c.drawPath(eye, paint);
+                c.drawCircle(ox + 12 * u, oy + 12 * u, 3.2f * u, paint);
+                if (icon == EYE_OFF) {
+                    c.drawLine(ox + 4 * u, oy + 20 * u,
+                            ox + 20 * u, oy + 4 * u, paint);
+                }
+                break;
+            }
+            case HISTORY: {
+                c.drawArc(r(ox, oy, u, 4.5f, 4.5f, 19.5f, 19.5f),
+                        60f, 300f, false, paint);
+                Path histArrow = new Path();
+                histArrow.moveTo(ox + 4.2f * u, oy + 4.2f * u);
+                histArrow.lineTo(ox + 4.4f * u, oy + 8.6f * u);
+                histArrow.lineTo(ox + 8.8f * u, oy + 8.2f * u);
+                c.drawPath(histArrow, paint);
+                c.drawLine(ox + 12 * u, oy + 8.5f * u,
+                        ox + 12 * u, oy + 12.5f * u, paint);
+                c.drawLine(ox + 12 * u, oy + 12.5f * u,
+                        ox + 15.5f * u, oy + 14.5f * u, paint);
                 break;
             }
             default:

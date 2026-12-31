@@ -52,6 +52,9 @@ public class QrScanActivity extends Activity {
 
     public static final String EXTRA_QR_TEXT = "qr_text";
     private static final int REQ_CAMERA = 21;
+    // Camera overlay is intentionally dark in both themes (v4.6):
+    // light text over the darkened preview stays readable whatever
+    // the camera sees, so these do not follow Theme.
     private static final int BG = Color.parseColor("#0B0714");
     private static final int TXT = Color.parseColor("#F5F2FF");
     private static final int MUTED = Color.parseColor("#A79FC0");
@@ -80,6 +83,7 @@ public class QrScanActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Theme.init(this);
         setContentView(buildUi());
         if (checkSelfPermission(Manifest.permission.CAMERA)
                 == PackageManager.PERMISSION_GRANTED) {
