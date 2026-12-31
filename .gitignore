@@ -1,7 +1,29 @@
+# Signing material — never commit
 *.keystore
+*.keystore.*
+keystore*
+*.jks
+*.p12
+
+# Build outputs
 build/
+*.apk
+*.aab
+*.class
+out/
+
+# Fetched third-party binaries (scripts/fetch-deps.sh)
 cores/
 libs/
-*.apk
-*.class
-*.jar
+xray/
+tests/json.jar
+tests/classes/
+
+# Local research checkouts
+research/
+
+# Editor / OS
+.idea/
+*.iml
+.DS_Store
+local.properties

@@ -1,3 +1,100 @@
+# Hex Pro VPN 5.2 — Firefox pass-refresh routing, subscription update reliability (2026-12-31)
+
+VersionCode 31, versionName 5.2, minSdk 24, targetSdk 34. Same
+package (`ir.hamid.xrayvpn`) and signing certificate as 5.1,
+installs over it preserving data. Output APK:
+`HamidVPN-Pro-v5.2.apk`. JVM tests: 389, run inside
+`build.sh` before every build.
+
+Changes in 5.2:
+- **Firefox ProxyPass refresh no longer hangs** when Mozilla
+  direct is blocked. Root causes: control-plane requests tried
+  direct first (3 x 15s+20s) and only then the engine SOCKS;
+  and once Firefox was connected, the refresh rode our own
+  tunnel whose proxy worker blocked on the pass-refresh lock
+  the refresh thread itself held (circular wait until the HTTP
+  read timeout). Now: running-engine SOCKS first, direct
+  fallback, strict timeouts (6s connect, 8-10s read, max 3
+  attempts, bounded worst case), and proxy workers get the
+  current pass immediately during a refresh instead of
+  blocking (a 401 then falls back to direct).
+- **Xray subscriptions: verified + reliability fixes.** The
+  v5.0/5.1 implementation was present (persisted links incl.
+  Zeus defaults, auto-update after every verified connection
+  through the tunnel SOCKS, ping-sort + delete no-ping), but:
+  a hung ping delay-test wedged the refresh forever (no
+  timeout on the ping latch, REFRESHING stuck, all later
+  updates silently skipped) — now a 60s ping budget, unfinished
+  configs stay untested; subscription fetches are parallel
+  under a 60s budget with 8s/12s timeouts instead of sequential
+  15s/20s stacking; subscription links and refreshed profiles
+  are committed to disk synchronously; the v5.1 migration no
+  longer resurrects deliberately removed default links; a
+  failed/blocked auto-update retries on later watchdog
+  verifications (max 3 per connection) instead of never.
+- **Repo staging completed**: all current text source synced
+  (app incl. res XML, assets, fetch-deps, docs, CI, build.sh
+  with JVM tests, README, LICENSE, tests); CI test class list
+  fixed to match build.sh. Binaries stay out (fetch-deps);
+  launcher PNGs remain the only tracked binaries (project art).
+
+Unproven on a real phone: Firefox pass refresh through the
+own tunnel with Mozilla direct blocked, subscription
+auto-update timing/fetch through each engine, Zeus feeds.
+
+## نسخه ۵.۲ — فارسی
+
+- تازه‌سازی مجوز فایرفاکس وقتی مسیر مستقیم موزیلا مسدود است
+  دیگر گیر نمی‌کند: اول از SOCKS موتور در حال اجرا، بعد مستقیم،
+  با مهلت‌های کوتاه و سقف تلاش مشخص.
+- اشتراک‌های Xray: ذخیره‌سازی قطعی روی دیسک، گرفتن موازی با
+  سقف زمانی، تست پینگ با سقف زمانی (دیگر به‌روزرسانی برای
+  همیشه گیر نمی‌کند) و تلاش دوباره‌ی به‌روزرسانی خودکار بعد
+  از اتصال در صورت ناموفق بودن.
+
+# Hex Pro VPN 5.1 — Zeus subscriptions, ping sort + prune (2026-12-31)
+
+VersionCode 30, versionName 5.1, minSdk 24, targetSdk 34. Same
+package (`ir.hamid.xrayvpn`) and signing certificate as 5.0,
+installs over it preserving data. Output APK:
+`HamidVPN-Pro-v5.1.apk`.
+
+Changes in 5.1 (owner requests):
+- **Subscription defaults**: ShatakVPN light list replaced by the
+  owner's two Zeus panel feeds; morpheusadam top list + jsDelivr
+  mirror kept (4 defaults). One-time migration: an untouched
+  ShatakVPN default is removed and the Zeus feeds added; a list
+  the user already customised is left as-is.
+- **Ping sort + prune (Xray)**: after a ping run (manual "ping
+  all" and subscription refresh), subscription configs are
+  auto-sorted by ping ascending and configs that did not ping
+  (tested, no response) are deleted, with an honest deleted
+  count in the toast / refresh summary. Manual profiles are
+  never deleted; untested configs (beyond the ping cap) are
+  kept after the sorted ones, not deleted unproven.
+
+- **Battery**: home ticker 1s→2s while connected / 3s→5s idle
+  (500ms while connecting unchanged, connect speed untouched),
+  healthy watchdog exit re-check 30s→60s (failure backoff
+  unchanged), ping concurrency 6→4. No wake locks are held.
+
+Unproven on a real phone: Zeus feed fetch/parse on the tester's
+network, prune counts with the real lists. Tester script:
+install over 5.0, open Profiles (Shatak gone, two Zeus feeds),
+update subscriptions, ping all and check sorting + deleted
+count toast.
+
+## نسخه ۵.۱ — فارسی
+
+- لینک اشتراک ShatakVPN حذف و دو لینک Zeus جایگزین شد؛
+  morpheusadam و آینه‌اش ماندند. اگر لیست را دست‌کاری کرده
+  باشید، مهاجرت به آن دست نمی‌زند.
+- مصرف باتری کمتر: تیکر خانه و بررسی خروجی کندتر در حالت
+  سالم، پینگ موازی ملایم‌تر؛ سرعت اتصال دست نخورده است.
+- بعد از تست پینگ، کانفیگ‌های اشتراک خودکار بر اساس پینگ
+  مرتب می‌شوند و کانفیگ‌های بی‌پینگ حذف می‌شوند (تعداد حذف
+  اعلام می‌شود)؛ پروفایل‌های دستی هرگز حذف نمی‌شوند.
+
 # Hex Pro VPN 5.0 — live uplink/downlink, Xray subscriptions + auto-update, light hero (2026-12-31)
 
 VersionCode 29, versionName 5.0, minSdk 24, targetSdk 34. Same

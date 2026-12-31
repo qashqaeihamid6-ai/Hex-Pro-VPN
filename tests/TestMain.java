@@ -3,6 +3,10 @@ import org.json.JSONObject;
 public class TestMain {
     static int pass=0, fail=0;
     static void check(String name, boolean ok){ if(ok){pass++;System.out.println("PASS "+name);} else {fail++;System.out.println("FAIL "+name);} }
+    static boolean parseFails(String link){ try { LinkParser.parse(link); return false; }
+        catch (Exception e) { return e.getMessage()!=null && !e.getMessage().isEmpty()
+            && !(e instanceof NumberFormatException)
+            && !(e instanceof IllegalArgumentException); } }
     public static void main(String[] a) throws Exception {
         String[] links = {
           "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=reality&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&sni=www.microsoft.com&type=tcp#TestReality",
@@ -130,8 +134,8 @@ public class TestMain {
             && !autoMasque.get(0).extraArgs.contains("ironclad"));
         check("auto psiphon-warp fast+fragment turbo", ScanPlan.stages("psiphon-warp","thorough",false,true).size()==2 && !ScanPlan.stages("psiphon-warp","thorough",false,true).get(0).extraArgs.contains("--fragment") && ScanPlan.stages("psiphon-warp","thorough",false,true).get(1).extraArgs.contains("--fragment")); check("auto psiphon-warp turbo", ScanPlan.stages("psiphon-warp","thorough",false,true).size()==2
             && ScanPlan.stages("psiphon-warp","thorough",false,true).get(0).extraArgs.contains("turbo"));
-        check("auto gool single turbo", ScanPlan.stages("aether","thorough",false,true).size()==1
-            && ScanPlan.stages("aether","thorough",false,true).get(0).extraArgs.contains("turbo"));
+        check("v46 legacy aether maps to masque", "masque".equals(ScanPlan.normalizeEngine("aether"))
+            && ScanPlan.stages("aether","thorough",false,true).size()==3);
         check("auto warp thorough capped to balanced", ScanPlan.stages("warp","thorough",false,true).size()==1
             && ScanPlan.stages("warp","thorough",false,true).get(0).extraArgs.contains("balanced"));
         check("manual masque keeps ironclad", ScanPlan.stages("masque","balanced",false,false).size()==5
@@ -152,7 +156,7 @@ public class TestMain {
             "[-] scan deadline reached"));
         java.util.List<String> memMobile = ScanPlan.autoOrder(false, "psiphon");
         check("remembered psiphon first on mobile", "psiphon".equals(memMobile.get(0))
-            && memMobile.contains("masque") && memMobile.size()==6);
+            && memMobile.contains("masque") && memMobile.size()==5 && !memMobile.contains("aether"));
         java.util.List<String> memWifi = ScanPlan.autoOrder(true, "masque");
         check("remembered masque first on wifi", "masque".equals(memWifi.get(0))
             && "xray".equals(memWifi.get(memWifi.size()-1)));
@@ -171,7 +175,7 @@ public class TestMain {
         // v2.6 Psiphon region mapping (all codes in core egress list)
         String egress = "AT AU BE CA CH CZ DE DK ES FR GB IE IN IT JP LT NL NO PL RO RS SE SG US";
         String[][] regions = ScanPlan.psiphonRegions();
-        check("regions count auto+8", regions.length==9 && regions[0][0].isEmpty());
+        check("regions count auto+24 v49", regions.length==25 && regions[0][0].isEmpty());
         for (String[] r : regions) {
             if (r[0].isEmpty()) continue;
             check("region code supported "+r[0], r[0].length()==2
@@ -227,7 +231,7 @@ public class TestMain {
         check("v27 scanFa thorough", "کامل".equals(ScanPlan.scanFa("thorough")));
         check("v27 scanFa verified", "تأییدشده".equals(ScanPlan.scanFa("verified")));
         String[][] regionsV27 = ScanPlan.psiphonRegions();
-        check("v27 regions count 9 auto first", regionsV27.length==9 && regionsV27[0][0].isEmpty());
+        check("v27 regions count auto first (v49 expanded)", regionsV27.length==25 && regionsV27[0][0].isEmpty());
         check("v27 region label NL", "هلند".equals(ScanPlan.regionLabelFa("NL")));
         check("v27 region label auto", ScanPlan.regionLabelFa("").contains("خودکار"));
         check("v27 diagnostics header 2.7",
@@ -250,7 +254,7 @@ public class TestMain {
         check("invalid peer port", !ScanPlan.isValidPeer("1.2.3.4:99999"));
         ScanPlan.Stage peer = ScanPlan.peerStage("psiphon-warp", "[2606:4700:103::bc72:63cd]:443");
         check("peer stage pow args", peer != null && peer.extraArgs.contains("--peer")
-            && peer.extraArgs.contains("--dual") && peer.timeoutMs==30000);
+            && peer.extraArgs.contains("--dual") && peer.timeoutMs==15000);
         check("peer stage none for psiphon", ScanPlan.peerStage("psiphon", "1.2.3.4:443")==null);
         check("peer stage none bad peer", ScanPlan.peerStage("masque", "junk")==null);
         check("auto psiphon caps shortened", ScanPlan.stages("psiphon","balanced",false,true).get(0).timeoutMs==45000);
@@ -415,6 +419,592 @@ public class TestMain {
             && I18n.has("برگشت به ورود با ایمیل همین‌جا"));
         check("v43 i18n three steps", I18n.has(
             "سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود."));
+        // v4.4 Mozilla sign-in routing (region gate fix)
+        check("v44 route proxied when engine up",
+            FirefoxLoginRoute.decide(true,true,true)==FirefoxLoginRoute.PROXIED);
+        check("v44 route needs engine when idle",
+            FirefoxLoginRoute.decide(false,false,true)==FirefoxLoginRoute.NEEDS_ENGINE);
+        check("v44 route needs engine when proxy dead",
+            FirefoxLoginRoute.decide(true,false,true)==FirefoxLoginRoute.NEEDS_ENGINE);
+        check("v44 route direct when webview unsupported",
+            FirefoxLoginRoute.decide(true,true,false)==FirefoxLoginRoute.DIRECT_UNSUPPORTED);
+        check("v44 proxy rule loopback http port",
+            FirefoxLoginRoute.proxyRule().equals("127.0.0.1:"+ConfigBuilder.HTTP_PORT));
+        // v4.8 Guardian enrollment (v4.7 DE route removed): the
+        // account must enroll or fetchPass stays 403.
+        check("v48 enroll url",
+            "https://vpn.mozilla.org/api/v1/fpn/auth?experiment=alpha"
+                .equals(FirefoxAuth.enrollUrl()));
+        check("v48 enroll success code",
+            FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org/oauth/success?code=abc123")
+                .status == FirefoxAuth.ENROLL_OK);
+        check("v48 enroll success extra params",
+            FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org/oauth/success?state=x&code=abc&y=1")
+                .status == FirefoxAuth.ENROLL_OK);
+        check("v48 enroll success without code pending",
+            FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org/oauth/success")
+                .status == FirefoxAuth.ENROLL_PENDING);
+        check("v48 enroll success empty code pending",
+            FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org/oauth/success?code=")
+                .status == FirefoxAuth.ENROLL_PENDING);
+        FirefoxAuth.EnrollResult enrollErr = FirefoxAuth.parseEnrollResult(
+            "https://vpn.mozilla.org/api/v1/fpn/error?error=not_a_proxy_user");
+        check("v48 enroll error param",
+            enrollErr.status == FirefoxAuth.ENROLL_ERROR
+            && "not_a_proxy_user".equals(enrollErr.error));
+        check("v48 enroll error missing param unknown",
+            "unknown".equals(FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org/api/v1/fpn/error").error));
+        check("v48 enroll error crafted value sanitized",
+            "unknown".equals(FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org/api/v1/fpn/error?error="
+                + "bad%20value%3Cscript%3E").error));
+        check("v48 enroll auth leg pending",
+            FirefoxAuth.parseEnrollResult(FirefoxAuth.enrollUrl())
+                .status == FirefoxAuth.ENROLL_PENDING);
+        check("v48 enroll accounts leg pending",
+            FirefoxAuth.parseEnrollResult(
+                "https://accounts.firefox.com/oauth/authorization?x=1")
+                .status == FirefoxAuth.ENROLL_PENDING);
+        check("v48 enroll lookalike host pending",
+            FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org.evil.example/oauth/success?code=abc")
+                .status == FirefoxAuth.ENROLL_PENDING
+            && FirefoxAuth.parseEnrollResult(
+                "https://vpn.mozilla.org@evil.example/oauth/success?code=abc")
+                .status == FirefoxAuth.ENROLL_PENDING);
+        check("v48 enroll plain http pending",
+            FirefoxAuth.parseEnrollResult(
+                "http://vpn.mozilla.org/oauth/success?code=abc")
+                .status == FirefoxAuth.ENROLL_PENDING);
+        check("v48 enroll null/empty pending",
+            FirefoxAuth.parseEnrollResult(null).status
+                == FirefoxAuth.ENROLL_PENDING
+            && FirefoxAuth.parseEnrollResult("").status
+                == FirefoxAuth.ENROLL_PENDING);
+        check("v48 guardian origin exact",
+            FirefoxLoginPolicy.isGuardianOrigin(
+                "https://vpn.mozilla.org/api/v1/fpn/auth?experiment=alpha")
+            && !FirefoxLoginPolicy.isGuardianOrigin(
+                "https://accounts.firefox.com/")
+            && !FirefoxLoginPolicy.isGuardianOrigin(
+                "https://vpn.mozilla.org.evil.example/")
+            && FirefoxLoginPolicy.navigationAllowed(
+                FirefoxAuth.enrollUrl()));
+        check("v48 i18n enroll strings", I18n.has("فعال‌سازی VPN فایرفاکس")
+            && I18n.has("VPN فایرفاکس فعال شد ✅")
+            && I18n.has("حساب هنوز برای VPN فایرفاکس فعال نشده؛ از تب فایرفاکس فعال‌سازی را بزن"));
+        boolean httpInbound=false, httpLoopback=false;
+        org.json.JSONArray inb=cj.getJSONArray("inbounds");
+        for(int i=0;i<inb.length();i++){ org.json.JSONObject o=inb.getJSONObject(i);
+            if("http".equals(o.optString("protocol"))){ httpInbound=true;
+                httpLoopback="127.0.0.1".equals(o.optString("listen"))
+                    && o.optInt("port")==ConfigBuilder.HTTP_PORT; } }
+        check("v44 http inbound present", httpInbound);
+        check("v44 http inbound loopback only", httpLoopback);
+        check("v44 i18n region gate", I18n.has("ساخت حساب موزیلا از ایران مسدود است")
+            && I18n.has("اتصال هوشمند و ادامه‌ی ورود")
+            && I18n.has("ادامه بدون اتصال"));
+
+        // ===== v4.5 workstream A: core/data =====
+        // LinkParser validation (port/host/id/oversize/base64)
+        check("v45 port 0 rejected", parseFails(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:0?security=tls#P0"));
+        check("v45 port 99999 rejected", parseFails(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:99999?security=tls#P9"));
+        check("v45 port text rejected displayable", parseFails(
+            "trojan://secret@example.com:abc#PT"));
+        check("v45 empty vless id rejected", parseFails(
+            "vless://@example.com:443?security=tls#E"));
+        check("v45 empty trojan password rejected", parseFails(
+            "trojan://@example.com:443#E"));
+        check("v45 host with space rejected", parseFails(
+            "vless://11111111-2222-3333-4444-555555555555@exa%20mple.com:443?security=tls#H"));
+        check("v45 empty host rejected", parseFails(
+            "vless://11111111-2222-3333-4444-555555555555@:443?security=tls#H"));
+        check("v45 vmess garbage b64 rejected", parseFails("vmess://@@@"));
+        check("v45 vmess empty id rejected", parseFails(
+            "vmess://eyJ2IjoiMiIsImFkZCI6ImV4YW1wbGUuY29tIiwicG9ydCI6NDQzLCJpZCI6IiJ9"));
+        check("v45 oversize link rejected", parseFails(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#"
+            + "x".repeat(LinkParser.MAX_LINK_LEN)));
+        check("v45 null link rejected", parseFails(null));
+        check("v45 ss bad method rejected", parseFails(
+            "ss://YmFkIG1ldGhvZDpwYXNz@example.com:8388#S"));
+        check("v45 valid link still parses", !parseFails(
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#OK"));
+        // ConfigBuilder: QUIC blackhole, sniffing, SOCKS auth, stats
+        JSONObject v45 = new JSONObject(ConfigBuilder.buildVpnConfig(
+            LinkParser.parse(links[0]).outbound));
+        org.json.JSONArray rules45 = v45.getJSONObject("routing").getJSONArray("rules");
+        int quicIdx=-1, allIdx=-1;
+        for (int i=0;i<rules45.length();i++){ org.json.JSONObject r=rules45.getJSONObject(i);
+            if ("udp".equals(r.optString("network")) && "443".equals(r.optString("port"))
+                    && "block".equals(r.optString("outboundTag"))) quicIdx=i;
+            if ("tcp,udp".equals(r.optString("network"))) allIdx=i; }
+        check("v45 quic udp443 blackhole before catch-all", quicIdx>=0 && allIdx>quicIdx);
+        org.json.JSONObject socksIn=null, httpIn=null;
+        org.json.JSONArray inb45=v45.getJSONArray("inbounds");
+        for (int i=0;i<inb45.length();i++){ org.json.JSONObject o=inb45.getJSONObject(i);
+            if ("socks".equals(o.optString("protocol"))) socksIn=o;
+            if ("http".equals(o.optString("protocol"))) httpIn=o; }
+        check("v45 socks inbound password auth", socksIn!=null
+            && "password".equals(socksIn.getJSONObject("settings").getString("auth"))
+            && socksIn.getJSONObject("settings").getJSONArray("accounts")
+                .getJSONObject(0).getString("user").equals(ChainAuth.user())
+            && socksIn.getJSONObject("settings").getJSONArray("accounts")
+                .getJSONObject(0).getString("pass").equals(ChainAuth.pass()));
+        check("v45 http inbound loopback noauth (webview)", httpIn!=null
+            && "127.0.0.1".equals(httpIn.optString("listen"))
+            && !httpIn.has("settings"));
+        check("v45 sniffing routeOnly off", socksIn!=null
+            && !socksIn.getJSONObject("sniffing").getBoolean("routeOnly")
+            && socksIn.getJSONObject("sniffing").getJSONArray("destOverride")
+                .toString().contains("tls"));
+        check("v45 stats system policy kept, no user levels, no api inbound",
+            v45.has("stats")
+            && v45.getJSONObject("policy").getJSONObject("system")
+                .getBoolean("statsOutboundUplink")
+            && !v45.getJSONObject("policy").has("levels")
+            && !v45.toString().contains("dokodemo-door"));
+        String chainAuth = ConfigBuilder.buildSocksChainConfig(18191, true, "u1", "p1");
+        JSONObject chainOut = new JSONObject(chainAuth)
+            .getJSONArray("outbounds").getJSONObject(0);
+        check("v45 chain outbound accounts user/pass",
+            "u1".equals(chainOut.getJSONObject("settings").getString("user"))
+            && "p1".equals(chainOut.getJSONObject("settings").getString("pass")));
+        check("v45 chain noauth when no creds", !new JSONObject(
+            ConfigBuilder.buildSocksChainConfig(18191))
+            .getJSONArray("outbounds").getJSONObject(0)
+            .getJSONObject("settings").has("user"));
+        long[] delta = ConfigBuilder.proxyTrafficDelta(
+            "proxy,uplink,100;proxy,downlink,250;direct,uplink,7;garbage;");
+        check("v45 traffic stats parse proxy delta", delta[0]==100 && delta[1]==250);
+        check("v45 traffic stats empty", ConfigBuilder.proxyTrafficDelta("")[0]==0
+            && ConfigBuilder.parseTrafficStats(null).isEmpty());
+        // ChainAuth
+        check("v45 chainauth stable + strong", ChainAuth.user().equals(ChainAuth.user())
+            && ChainAuth.pass().length()>=32 && ChainAuth.user().length()<255);
+        String oldPass = ChainAuth.pass(); ChainAuth.rotate();
+        check("v45 chainauth rotate changes pass", !oldPass.equals(ChainAuth.pass()));
+        // ScanPlan.maskLog P0-1: Bearer/Basic/Hawk/authorization line
+        check("v45 mask authorization bearer", !ScanPlan.maskLog(
+            "Authorization: Bearer abc123secrettoken").contains("abc123secrettoken"));
+        check("v45 mask authorization basic", !ScanPlan.maskLog(
+            "authorization: Basic dXNlcjpwYXNzd29yZA==").contains("dXNlcjpwYXNzd29yZA"));
+        String hawkMasked = ScanPlan.maskLog(
+            "Authorization: Hawk id=\"idsecret\", ts=\"1700000000\", nonce=\"n1\", mac=\"macsecret\"");
+        check("v45 mask authorization hawk full line",
+            !hawkMasked.contains("idsecret") && !hawkMasked.contains("macsecret"));
+        check("v45 mask bare bearer", !ScanPlan.maskLog(
+            "retry with Bearer tok-xyz-123 now").contains("tok-xyz-123"));
+        check("v45 mask bare hawk", !ScanPlan.maskLog(
+            "Hawk id=\"a\", mac=\"bsecret\"").contains("bsecret"));
+        check("v45 mask proxy-authorization", !ScanPlan.maskLog(
+            "Proxy-Authorization: Basic c2VjcmV0").contains("c2VjcmV0"));
+        check("v45 mask cookie", !ScanPlan.maskLog(
+            "Cookie: session=cookiesecret; theme=dark").contains("cookiesecret"));
+        check("v45 mask json token", !ScanPlan.maskLog(
+            "{\"access_token\": \"jsonsecret\", \"ok\": 1}").contains("jsonsecret"));
+        check("v45 mask url userinfo", !ScanPlan.maskLog(
+            "dial socks://user:urlpass@127.0.0.1:1080 failed").contains("urlpass"));
+        check("v45 mask keeps endpoint", ScanPlan.maskLog(
+            "endpoint 162.159.192.1:2408 ready").contains("162.159.192.1:2408"));
+        // NetUtil trace classification + download length sanity
+        check("v45 trace socks refused = socks failure",
+            NetUtil.TRACE_SOCKS_FAILURE.equals(NetUtil.classifyTraceFailure(
+                new java.net.ConnectException("Connection refused"), 10808)));
+        check("v45 trace direct refused = not socks",
+            !NetUtil.TRACE_SOCKS_FAILURE.equals(NetUtil.classifyTraceFailure(
+                new java.net.ConnectException("Connection refused"), 0)));
+        check("v45 trace unknown host = host blocked",
+            NetUtil.TRACE_HOST_BLOCKED.equals(NetUtil.classifyTraceFailure(
+                new java.net.UnknownHostException("www.cloudflare.com"), 10808)));
+        check("v45 trace timeout = tunnel",
+            NetUtil.TRACE_TUNNEL_FAILURE.equals(NetUtil.classifyTraceFailure(
+                new java.net.SocketTimeoutException("timed out"), 10808)));
+        check("v45 download length sane exact",
+            NetUtil.downloadLengthSane(10000000L, 10000000));
+        check("v45 download length sane chunked",
+            NetUtil.downloadLengthSane(-1L, 10000000));
+        check("v45 download length insane tiny page",
+            !NetUtil.downloadLengthSane(512L, 10000000));
+        check("v45 download length insane huge",
+            !NetUtil.downloadLengthSane(999999999L, 10000000));
+        // ProfileBackup pure parts (JVM key, no AndroidKeyStore)
+        javax.crypto.KeyGenerator kg45 = javax.crypto.KeyGenerator.getInstance("AES");
+        kg45.init(256);
+        javax.crypto.SecretKey key45 = kg45.generateKey();
+        java.util.List<Profile> profs45 = java.util.Arrays.asList(
+            new Profile("A", "vless://id@example.com:443#x", 42),
+            new Profile("B", "trojan://pw@example.com:443#y", -1));
+        byte[] blob45 = ProfileBackup.encryptWithKey(key45,
+            ProfileBackup.profilesToJson(profs45));
+        java.util.List<Profile> back45 = ProfileBackup.profilesFromJson(
+            ProfileBackup.decryptWithKey(key45, blob45));
+        check("v45 backup roundtrip", back45.size()==2
+            && back45.get(0).link.contains("vless://")
+            && back45.get(0).ping==42);
+        boolean tamperFails=false;
+        byte[] tampered = blob45.clone(); tampered[tampered.length-1] ^= 1;
+        try { ProfileBackup.decryptWithKey(key45, tampered); }
+        catch (Exception e) { tamperFails=true; }
+        check("v45 backup tamper rejected", tamperFails);
+        boolean magicFails=false;
+        try { ProfileBackup.unpack("not-a-backup".getBytes("UTF-8")); }
+        catch (Exception e) { magicFails=true; }
+        check("v45 backup bad magic rejected", magicFails);
+        check("v45 backup blob hides links",
+            !new String(blob45, "ISO-8859-1").contains("vless://"));
+
+        // v4.6 WARP fast + theme pure logic
+        check("v46 assigned endpoint parse", "162.159.198.2:443".equals(
+            WarpFast.parseAssignedLine("assigned_endpoint = \"162.159.198.2\"")));
+        check("v46 assigned injection rejected",
+            WarpFast.parseAssignedLine("assigned_endpoint = \"x; rm -rf\"")==null);
+        check("v46 peer candidates assigned first dedup",
+            WarpFast.peerCandidates("162.159.198.2:443", null).get(0).equals("162.159.198.2:443")
+            && WarpFast.peerCandidates("162.159.198.2:443", null).stream()
+                .filter(p->p.equals("162.159.198.2:443")).count()==1);
+        check("v46 h2 backoff steps", WarpFast.h2BackoffMs(1)==1000
+            && WarpFast.h2BackoffMs(2)==10000 && WarpFast.h2BackoffMs(5)>=600000);
+        check("v46 peer-first auto short", !ScanPlan.peerFirstStages("masque", null, null, java.util.Arrays.asList("h2","h3"), true).isEmpty()
+            && ScanPlan.peerFirstStages("masque", null, null, java.util.Arrays.asList("h2","h3"), true).get(0).timeoutMs<=8000);
+        check("v46 theme dark default", !Theme.isLight() && Theme.bg()==0xFF080A14);
+        Theme.light=true;
+        check("v46 theme light palette", Theme.bg()==0xFFF4F5FB && Theme.txt()==0xFF141625);
+        Theme.light=false;
+
+        // ---- v4.9 Psiphon protocol preference + Beast workers ----
+        check("v49 proto auto no limit override",
+            PsiphonConfig.protocolsFor("auto","psiphon").isEmpty()
+            && !PsiphonConfig.overlayJson("psiphon","auto",0)
+                .contains("\"LimitTunnelProtocols\"")
+            && PsiphonConfig.overlayJson("psiphon","auto",0)
+                .contains("InitialLimitTunnelProtocols"));
+        check("v49 proto fronted group",
+            PsiphonConfig.protocolsFor("fronted","psiphon")
+                .contains("FRONTED-MEEK-CDN-OSSH")
+            && PsiphonConfig.protocolsFor("fronted","psiphon").size()==6);
+        check("v49 proto fronted tcp-only in chain",
+            PsiphonConfig.protocolsFor("fronted","psiphon-warp").size()==4
+            && PsiphonConfig.protocolsFor("fronted","psiphon-warp")
+                .stream().noneMatch(x->x.contains("QUIC")));
+        check("v49 proto quic direct ok",
+            PsiphonConfig.protocolsFor("quic","psiphon").size()==3
+            && PsiphonConfig.protocolsFor("quic","warp-psiphon").size()==3
+            && !PsiphonConfig.fellBack("quic","psiphon"));
+        check("v49 proto quic chain falls back honestly",
+            PsiphonConfig.fellBack("quic","psiphon-warp")
+            && PsiphonConfig.protocolsFor("quic","psiphon-warp")
+                .contains("FRONTED-MEEK-CDN-OSSH"));
+        check("v49 proto single",
+            PsiphonConfig.protocolsFor("proto:TLS-OSSH","psiphon")
+                .equals(java.util.Collections.singletonList("TLS-OSSH"))
+            && "TLS-OSSH".equals(
+                PsiphonConfig.prefLabelFa("proto:TLS-OSSH")));
+        check("v49 proto single quic chain fallback",
+            PsiphonConfig.fellBack("proto:QUIC-OSSH","psiphon-warp"));
+        check("v49 proto unknown -> auto",
+            "auto".equals(PsiphonConfig.normalizePref("bogus"))
+            && "auto".equals(PsiphonConfig.normalizePref(null))
+            && "auto".equals(PsiphonConfig.normalizePref("proto:INPROXY-WEBRTC-OSSH")));
+        check("v49 proto all = core list",
+            PsiphonConfig.protocolsFor("all","psiphon").size()==14
+            && PsiphonConfig.ALL_PROTOCOLS.length==14);
+        check("v49 overlay manual limit+initial",
+            PsiphonConfig.overlayJson("psiphon","direct",0)
+                .contains("\"LimitTunnelProtocols\":[\"TLS-OSSH\"")
+            && PsiphonConfig.overlayJson("psiphon","direct",0)
+                .contains("\"InitialLimitTunnelProtocols\":[\"TLS-OSSH\",\"OSSH\",\"SSH\"]"));
+        check("v49 overlay valid json",
+            new JSONObject(PsiphonConfig.overlayJson(
+                "psiphon-warp","fronted",16))
+                .getInt("ConnectionWorkerPoolSize")==16);
+        check("v49 workers clamp",
+            PsiphonConfig.normalizeWorkers(0)==0
+            && PsiphonConfig.normalizeWorkers(-5)==0
+            && PsiphonConfig.normalizeWorkers(8)==8
+            && PsiphonConfig.normalizeWorkers(999)==32
+            && !PsiphonConfig.overlayJson("psiphon","auto",0)
+                .contains("ConnectionWorkerPoolSize"));
+        // ---- v4.9 regions expanded ----
+        check("v49 regions full egress list",
+            ScanPlan.psiphonRegions().length==25
+            && ScanPlan.isKnownRegion("SG")
+            && ScanPlan.isKnownRegion("AT")
+            && ScanPlan.isKnownRegion("")
+            && !ScanPlan.isKnownRegion("IR")
+            && !ScanPlan.isKnownRegion("XX"));
+        check("v49 region labels present",
+            java.util.Arrays.stream(ScanPlan.psiphonRegions())
+                .allMatch(r->r[1]!=null && !r[1].isEmpty()));
+        // ---- v4.9 battery cadences ----
+        check("v49 watchdog backoff",
+            ScanPlan.watchdogSleepMs(0)==60000
+            && ScanPlan.watchdogSleepMs(1)==10000
+            && ScanPlan.watchdogSleepMs(2)==20000
+            && ScanPlan.watchdogSleepMs(3)==40000
+            && ScanPlan.watchdogSleepMs(9)==60000);
+        check("v49 ticker cadence",
+            ScanPlan.tickerDelayMs(true,false,false)==500
+            && ScanPlan.tickerDelayMs(false,true,false)==2000
+            && ScanPlan.tickerDelayMs(false,false,true)==2000
+            && ScanPlan.tickerDelayMs(false,false,false)==5000);
+        // ---- v4.9 theme amoled + accent ----
+        check("v49 theme normalize",
+            "amoled".equals(Theme.normalizeMode("amoled"))
+            && "dark".equals(Theme.normalizeMode("bogus"))
+            && "teal".equals(Theme.normalizeAccent("teal"))
+            && "violet".equals(Theme.normalizeAccent(null)));
+        Theme.mode="amoled"; Theme.amoled=true; Theme.light=false;
+        check("v49 amoled true black",
+            Theme.bg()==0xFF000000 && Theme.bgTop()==0xFF000000
+            && Theme.card()!=0xFF000000);
+        Theme.mode="dark"; Theme.amoled=false;
+        check("v49 accent swatches distinct",
+            Theme.accentSwatch("violet")!=Theme.accentSwatch("teal")
+            && Theme.accentSwatch("blue")!=Theme.accentSwatch("rose"));
+        for (String ac : Theme.ACCENTS) {
+            Theme.accent=ac; Theme.light=false; Theme.amoled=false;
+            check("v49 accent "+ac+" contrast dark",
+                Theme.contrast(Theme.violet(), Theme.bg())>4.5);
+            Theme.light=true;
+            check("v49 accent "+ac+" contrast light",
+                Theme.contrast(Theme.violet(), Theme.bg())>4.5);
+        }
+        Theme.accent="violet"; Theme.light=false; Theme.mode="dark";
+        check("v49 contrast sanity",
+            Theme.contrast(0xFFFFFFFF,0xFF000000)>20.9
+            && Theme.contrast(0xFF000000,0xFF000000)==1.0);
+        // ---- v4.9 hide IP ----
+        check("v49 mask ipv4",
+            !NetUtil.maskIp("185.10.20.30").contains("185")
+            && NetUtil.maskIp("185.10.20.30").contains("."));
+        check("v49 mask ipv6 + junk + empty",
+            !NetUtil.maskIp("2606:4700::1").contains("2606")
+            && NetUtil.maskIp("").isEmpty()
+            && NetUtil.maskIp(null).isEmpty()
+            && !NetUtil.maskIp("not-an-ip").contains("not"));
+        check("v49 display ip toggle",
+            "1.2.3.4".equals(NetUtil.displayIp("1.2.3.4",false))
+            && !NetUtil.displayIp("1.2.3.4",true).contains("1.2"));
+        // ---- v4.9 connection history ----
+        ConnHistory.Entry hist1=new ConnHistory.Entry(
+            1000,"psiphon","DE",120,5000,1000,42);
+        ConnHistory.Entry hist2=new ConnHistory.Entry(
+            2000,"masque","NL",60,3000,500,-1);
+        String histRaw=ConnHistory.prepend(
+            ConnHistory.prepend("",hist1),hist2);
+        java.util.List<ConnHistory.Entry> hist=ConnHistory.decode(histRaw);
+        check("v49 history roundtrip newest first",
+            hist.size()==2 && "masque".equals(hist.get(0).engine)
+            && hist.get(1).durationSec==120
+            && hist.get(1).pingMs==42);
+        check("v49 history totals",
+            ConnHistory.totalDown(hist)==8000
+            && ConnHistory.totalUp(hist)==1500
+            && ConnHistory.totalDurationSec(hist)==180);
+        check("v49 history corrupt lines skipped",
+            ConnHistory.decode("garbage\n"+histRaw+"\n1|2|3").size()==2
+            && ConnHistory.decode(null).isEmpty()
+            && ConnHistory.decode("").isEmpty());
+        check("v49 history cap",
+            ConnHistory.decode(ConnHistory.encode(
+                java.util.Collections.nCopies(50,hist1))).size()
+                ==ConnHistory.MAX_ENTRIES);
+        check("v49 history no ip field",
+            !histRaw.contains("185."));
+        float[] fracs=ConnHistory.chartFractions(hist,14);
+        check("v49 history chart oldest first scaled",
+            fracs.length==2 && fracs[0]==1.0f && fracs[1]==0.5f
+            && ConnHistory.chartFractions(null,14).length==0);
+        // ---- v4.9 i18n coverage for new strings ----
+        String[] v49fa={"پروتکل تونل سایفون","حالت Beast (کارگرهای موازی سایفون)",
+            "AMOLED (مشکی خالص)","رنگ تأکیدی","حریم خصوصی",
+            "مخفی‌کردن IP خروجی","آیکن مخفی (یادداشت‌ها)",
+            "تاریخچه‌ی اتصال","IP خروجی","پاک‌کردن تاریخچه"};
+        boolean i18nOk=true;
+        for (String k: v49fa) if (!I18n.has(k)) i18nOk=false;
+        check("v49 i18n entries", i18nOk);
+        // ---- v5.0 subscriptions ----
+        check("v51 defaults four https zeus",
+            Subscriptions.defaults().size()==4
+            && Subscriptions.defaults().get(0).contains("morpheusadam")
+            && Subscriptions.defaults().get(1).contains("jsdelivr")
+            && Subscriptions.defaults().get(2).contains("teresa-98.workers.dev")
+            && Subscriptions.defaults().get(3).contains("teresa-98.workers.dev")
+            && !Subscriptions.defaults().toString().contains("ShatakVPN"));
+        // v5.1 migration: untouched Shatak replaced, custom kept.
+        java.util.List<String> oldDefaults=java.util.Arrays.asList(
+            Subscriptions.DEFAULTS[0],Subscriptions.DEFAULTS[1],
+            Subscriptions.OLD_SHATAK);
+        java.util.List<String> mig=Subscriptions.migrateV51(oldDefaults);
+        check("v51 migrate shatak to zeus",
+            mig.size()==4 && !mig.contains(Subscriptions.OLD_SHATAK)
+            && mig.contains(Subscriptions.DEFAULTS[2])
+            && mig.contains(Subscriptions.DEFAULTS[3]));
+        java.util.List<String> custom=java.util.Arrays.asList(
+            "https://mine.example.com/sub.txt");
+        check("v51 migrate custom untouched",
+            Subscriptions.migrateV51(custom).equals(custom)
+            && Subscriptions.migrateV51(null).isEmpty());
+        check("v50 url validation",
+            Subscriptions.isValidUrl("https://example.com/sub.txt")
+            && !Subscriptions.isValidUrl("http://example.com/sub.txt")
+            && !Subscriptions.isValidUrl("https://nodot/sub")
+            && !Subscriptions.isValidUrl("")
+            && !Subscriptions.isValidUrl(null)
+            && !Subscriptions.isValidUrl("vless://x@example.com:443"));
+        check("v50 clean dedupe cap",
+            Subscriptions.clean(java.util.Arrays.asList(
+                "https://a.example.com/1","https://a.example.com/1",
+                "http://bad.example.com"," https://b.example.com/2 "))
+                .size()==2);
+        check("v50 label owner repo",
+            Subscriptions.label(Subscriptions.DEFAULTS[0])
+                .contains("morpheusadam/v2ray-config"));
+        String subBody="# comment\n"
+            +"vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#SubA\n"
+            +"vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#SubA\n"
+            +"trojan://secretpass@example.com:443?security=tls#SubB\n"
+            +"garbage line\n";
+        check("v50 extract links dedupe comments",
+            Subscriptions.extractLinks(subBody).size()==2
+            && Subscriptions.extractLinks("").isEmpty()
+            && Subscriptions.extractLinks(null).isEmpty());
+        String b64body=java.util.Base64.getEncoder().encodeToString(
+            subBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        check("v50 extract base64 body",
+            Subscriptions.extractLinks(b64body).size()==2);
+        Profile manual=new Profile("Mine",
+            "vless://99999999-8888-7777-6666-555555555555@mine.example.com:443?security=tls#Mine",50);
+        Profile oldSub=new Profile("SubA",
+            "vless://11111111-2222-3333-4444-555555555555@example.com:443?security=tls#SubA",123);
+        oldSub.source=Subscriptions.DEFAULTS[0];
+        Profile failedSub=new Profile("KeepMe",
+            "trojan://secretpass@keep.example.com:443?security=tls#KeepMe",77);
+        failedSub.source=Subscriptions.DEFAULTS[2];
+        Profile removedSub=new Profile("Gone",
+            "trojan://secretpass@gone.example.com:443?security=tls#Gone",88);
+        removedSub.source="https://removed.example.com/sub.txt";
+        java.util.Map<String,String> fetched=new java.util.HashMap<>();
+        fetched.put(Subscriptions.DEFAULTS[0],subBody);
+        fetched.put(Subscriptions.DEFAULTS[1],subBody); // mirror
+        // DEFAULTS[2] absent = fetch failed, keep its profiles.
+        Subscriptions.Merge mg=Subscriptions.merge(
+            java.util.Arrays.asList(manual,oldSub,failedSub,removedSub),
+            Subscriptions.defaults(),fetched);
+        check("v50 merge manual+mirror dedupe+failed kept+removed dropped",
+            mg.profiles.size()==4 && mg.keptFromFailed==1
+            && mg.profiles.contains(manual)
+            && mg.profiles.contains(failedSub)
+            && !mg.profiles.contains(removedSub));
+        Profile refreshedA=null;
+        for (Profile pp: mg.profiles) if ("SubA".equals(pp.name)) refreshedA=pp;
+        check("v50 merge keeps measured ping + source",
+            refreshedA!=null && refreshedA.ping==123
+            && Subscriptions.DEFAULTS[0].equals(refreshedA.source));
+        check("v50 best link lowest ping",
+            manual.link.equals(Subscriptions.bestLink(mg.profiles))
+            && Subscriptions.bestLink(null)==null);
+        check("v50 select best rules",
+            Subscriptions.shouldSelectBest(mg.profiles,"")
+            && Subscriptions.shouldSelectBest(mg.profiles,oldSub.link)
+            && !Subscriptions.shouldSelectBest(mg.profiles,manual.link)
+            && Subscriptions.shouldSelectBest(mg.profiles,"vanished")
+            && !Subscriptions.shouldSelectBest(null,""));
+        // v5.1 sort by ping + delete no-ping sub configs only.
+        Profile sp1=new Profile("S1","vless://11111111-2222-3333-4444-555555555555@s1.example.com:443?security=tls#S1",300);
+        sp1.source=Subscriptions.DEFAULTS[2];
+        Profile sp2=new Profile("S2","vless://11111111-2222-3333-4444-555555555555@s2.example.com:443?security=tls#S2",100);
+        sp2.source=Subscriptions.DEFAULTS[2];
+        Profile spDead=new Profile("Dead","vless://11111111-2222-3333-4444-555555555555@dead.example.com:443?security=tls#Dead",-2);
+        spDead.source=Subscriptions.DEFAULTS[3];
+        Profile spUntested=new Profile("New","vless://11111111-2222-3333-4444-555555555555@new.example.com:443?security=tls#New",-1);
+        spUntested.source=Subscriptions.DEFAULTS[3];
+        Profile manualDead=new Profile("MineDead","vless://99999999-8888-7777-6666-555555555555@md.example.com:443?security=tls#MineDead",-2);
+        Subscriptions.Pruned pr=Subscriptions.sortAndPrune(
+            java.util.Arrays.asList(sp1,manualDead,spDead,sp2,spUntested));
+        check("v51 sort prune sub only",
+            pr.deletedNoPing==1 && pr.profiles.size()==4
+            && pr.profiles.get(0)==manualDead
+            && pr.profiles.get(1)==sp2 && pr.profiles.get(2)==sp1
+            && pr.profiles.get(3)==spUntested
+            && Subscriptions.sortAndPrune(null).profiles.isEmpty());
+        // ---- v5.0 light hero ----
+        Theme.light=true; Theme.mode="light";
+        check("v50 light hero text dark on light",
+            Theme.contrast(Theme.heroTxt(),0xFFF4F5FB)>7
+            && Theme.contrast(Theme.heroMuted(),0xFFF4F5FB)>4.5
+            && Theme.contrast(Theme.heroTeal(),0xFFF4F5FB)>4.5
+            && Theme.contrast(Theme.heroBlue(),0xFFF4F5FB)>4.5);
+        Theme.light=false; Theme.mode="dark";
+        check("v50 dark hero unchanged",
+            Theme.heroTxt()==0xFFF5F4FF && Theme.heroTeal()==0xFF35E9BB);
+        String[] v50fa={"دانلینک","آپلینک","لینک‌های اشتراک Xray",
+            "به‌روزرسانی اشتراک‌ها","افزودن لینک اشتراک",
+            "حذف این اشتراک","ذخیره و به‌روزرسانی"};
+        boolean i18n50=true;
+        for (String k: v50fa) if (!I18n.has(k)) i18n50=false;
+        check("v50 i18n entries", i18n50);
+        // ---- v5.2 Firefox control-plane routing / no hang ----
+        check("v52 firefox route socks first then direct",
+            java.util.Arrays.equals(FirefoxAuth.routeOrder(10808),
+                new int[]{10808,0})
+            && java.util.Arrays.equals(FirefoxAuth.routeOrder(0),
+                new int[]{0}));
+        check("v52 firefox strict timeouts bounded",
+            FirefoxAuth.connectTimeoutMs(10808)<=6000
+            && FirefoxAuth.readTimeoutMs(10808)<=10000
+            && FirefoxAuth.connectTimeoutMs(0)<=6000
+            && FirefoxAuth.readTimeoutMs(0)<=8000
+            && FirefoxAuth.MAX_CONTROL_ATTEMPTS<=3
+            && FirefoxAuth.worstCaseControlMs(10808)<=45000
+            && FirefoxAuth.worstCaseControlMs(0)<=30000);
+        check("v52 pass decision anti-deadlock",
+            // Refresh in flight on another thread: use current
+            // pass at once (never block), fail fast if none.
+            FirefoxAuth.passDecision(true,false,true,true)
+                ==FirefoxAuth.PASS_USE_CURRENT
+            && FirefoxAuth.passDecision(true,false,false,true)
+                ==FirefoxAuth.PASS_FAIL_FAST
+            // Refreshing thread itself / idle: refresh if expired.
+            && FirefoxAuth.passDecision(true,true,true,true)
+                ==FirefoxAuth.PASS_REFRESH
+            && FirefoxAuth.passDecision(false,false,true,true)
+                ==FirefoxAuth.PASS_REFRESH
+            && FirefoxAuth.passDecision(false,false,true,false)
+                ==FirefoxAuth.PASS_USE_CURRENT);
+        check("v52 i18n pass refreshing",
+            I18n.has("مجوز فایرفاکس در حال تازه‌سازی است"));
+        // ---- v5.2 subscription fetch policy / migration ----
+        check("v52 sub fetch routes tunnel first",
+            java.util.Arrays.equals(Subscriptions.fetchRoutes(true),
+                new boolean[]{true,false})
+            && java.util.Arrays.equals(Subscriptions.fetchRoutes(false),
+                new boolean[]{false})
+            && Subscriptions.FETCH_CONNECT_MS<=8000
+            && Subscriptions.FETCH_READ_MS<=12000
+            && Subscriptions.FETCH_BUDGET_MS<=60000
+            && Subscriptions.PING_BUDGET_MS<=60000);
+        // Migration must not resurrect deliberately removed
+        // morpheusadam defaults when Shatak was kept.
+        java.util.List<String> keptShatakOnly=java.util.Arrays.asList(
+            Subscriptions.OLD_SHATAK,
+            "https://mine.example.com/sub.txt");
+        java.util.List<String> mig2=
+            Subscriptions.migrateV51(keptShatakOnly);
+        check("v52 migrate adds zeus only",
+            mig2.size()==3 && !mig2.contains(Subscriptions.OLD_SHATAK)
+            && mig2.contains(Subscriptions.DEFAULTS[2])
+            && mig2.contains(Subscriptions.DEFAULTS[3])
+            && !mig2.contains(Subscriptions.DEFAULTS[0])
+            && mig2.contains("https://mine.example.com/sub.txt"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

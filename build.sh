@@ -13,12 +13,69 @@
 #   TOOLCHAIN    (default: ../vpn-app/toolchain)
 #   JAVA_HOME    (default: $TOOLCHAIN/jdk)
 #   BUILD_TOOLS  (default: ../vpn-app-xray/android-sdk/build-tools/35.0.0)
-#   ANDROID_JAR  (default: $TOOLCHAIN/android-sdk/platforms/android-34/android.jar)
+#   ANDROID_JAR  (default: android-35 jar if present in the
+#                 toolchain, else android-34; see TARGET_SDK)
+#   TARGET_SDK   (default: 35 if the android-35 jar exists, else 34)
+#   SKIP_TESTS   (set to 1 to skip the JVM tests; not recommended)
 #   XRAY_DIR     (default: ../vpn-app-xray/xray)
 #   KEYSTORE     (default: build.keystore)
-#   OUTPUT_APK   (default: ~/workspace/your_files/HamidVPN-Pro-v4.3.apk)
+#   OUTPUT_APK   (default: ~/workspace/your_files/HamidVPN-Pro-v5.2.apk)
 set -e
 cd "$(dirname "$0")"
+
+TOOLCHAIN="${TOOLCHAIN:-$PWD/../vpn-app/toolchain}"
+export JAVA_HOME="${JAVA_HOME:-$TOOLCHAIN/jdk}"
+export PATH="$JAVA_HOME/bin:$PATH"
+BT="${BUILD_TOOLS:-${BT:-$PWD/../vpn-app-xray/android-sdk/build-tools/35.0.0}}"
+# v4.5: targetSdk 35 when the android-35 platform jar is in the
+# toolchain, else stay on 34 (current toolchain ships android-34
+# only). When 35 appears, also bump targetSdkVersion in
+# app/AndroidManifest.xml to match.
+if [ -z "${ANDROID_JAR:-}" ]; then
+  if [ -f "$TOOLCHAIN/android-sdk/platforms/android-35/android.jar" ]; then
+    ANDROID_JAR="$TOOLCHAIN/android-sdk/platforms/android-35/android.jar"
+    TARGET_SDK="${TARGET_SDK:-35}"
+  else
+    ANDROID_JAR="$TOOLCHAIN/android-sdk/platforms/android-34/android.jar"
+    TARGET_SDK="${TARGET_SDK:-34}"
+  fi
+fi
+TARGET_SDK="${TARGET_SDK:-34}"
+XRAY="${XRAY_DIR:-${XRAY:-$PWD/../vpn-app-xray/xray}}"
+KEYSTORE="${KEYSTORE:-build.keystore}"
+OUTPUT_APK="${OUTPUT_APK:-$HOME/workspace/your_files/HamidVPN-Pro-v5.2.apk}"
+
+# v4.5: JVM tests run BEFORE the APK build (and before the
+# keystore check, so tests never need the signing password).
+# Pure-Java classes only, with the org.json + ZXing jars and the
+# android.util.Base64 stub. A failing test stops the build.
+if [ "${SKIP_TESTS:-0}" != "1" ]; then
+  echo "Running JVM tests..."
+  TEST_CLASSES_DIR="$(mktemp -d)"
+  PURE_CLASSES="ConfigBuilder CountryLatency FirefoxAuth \
+    FirefoxLoginPolicy FirefoxLoginRoute FirefoxProxy \
+    FirefoxServers FirefoxTls I18n LinkParser NetUtil Profile \
+    PsiphonConfig QrContent ScanPlan SniProbe Compat"
+  TEST_SOURCES=""
+  for c in $PURE_CLASSES; do
+    TEST_SOURCES="$TEST_SOURCES app/src/ir/hamid/xrayvpn/$c.java"
+  done
+  # v4.5 additions join the test set when present.
+  for c in ProfileBackup ChainAuth WarpFast Theme ConnHistory Subscriptions; do
+    if [ -f "app/src/ir/hamid/xrayvpn/$c.java" ]; then
+      TEST_SOURCES="$TEST_SOURCES app/src/ir/hamid/xrayvpn/$c.java"
+    fi
+  done
+  # shellcheck disable=SC2086
+  javac -encoding UTF-8 \
+    -classpath "$ANDROID_JAR:tests/json.jar:libs/zxing-core-3.5.3.jar" \
+    -d "$TEST_CLASSES_DIR" $TEST_SOURCES \
+    tests/stubs/android/util/Base64.java tests/TestMain.java
+  java -classpath "$TEST_CLASSES_DIR:tests/json.jar:libs/zxing-core-3.5.3.jar:$ANDROID_JAR" \
+    TestMain
+  rm -rf "$TEST_CLASSES_DIR"
+  echo "JVM tests passed."
+fi
 
 if [ -z "${KEYSTORE_PASS:-}" ]; then
   echo "ERROR: KEYSTORE_PASS is not set." >&2
@@ -28,27 +85,20 @@ if [ -z "${KEYSTORE_PASS:-}" ]; then
   exit 1
 fi
 
-TOOLCHAIN="${TOOLCHAIN:-$PWD/../vpn-app/toolchain}"
-export JAVA_HOME="${JAVA_HOME:-$TOOLCHAIN/jdk}"
-export PATH="$JAVA_HOME/bin:$PATH"
-BT="${BUILD_TOOLS:-${BT:-$PWD/../vpn-app-xray/android-sdk/build-tools/35.0.0}}"
-ANDROID_JAR="${ANDROID_JAR:-$TOOLCHAIN/android-sdk/platforms/android-34/android.jar}"
-XRAY="${XRAY_DIR:-${XRAY:-$PWD/../vpn-app-xray/xray}}"
-KEYSTORE="${KEYSTORE:-build.keystore}"
-OUTPUT_APK="${OUTPUT_APK:-$HOME/workspace/your_files/HamidVPN-Pro-v4.3.apk}"
-
 rm -rf build && mkdir -p build/compiled-res build/classes build/dex
 "$BT/aapt2" compile --dir app/res -o build/compiled-res/res.zip
 "$BT/aapt2" link -I "$ANDROID_JAR" --manifest app/AndroidManifest.xml \
   -A assets \
   -o build/base.apk build/compiled-res/res.zip \
-  --min-sdk-version 24 --target-sdk-version 34
+  --min-sdk-version 24 --target-sdk-version "$TARGET_SDK"
 # ZXing core 3.5.3 (Apache-2.0, Maven Central, sha1 verified) for QR decode.
+# AndroidX WebKit 1.11.0 (Apache-2.0, Google Maven, classes.jar of the
+# official AAR) for WebView ProxyController (Mozilla sign-in routing).
 javac -encoding UTF-8 -source 1.8 -target 1.8 \
-  -classpath "$ANDROID_JAR:$XRAY/classes.jar:libs/zxing-core-3.5.3.jar" \
+  -classpath "$ANDROID_JAR:$XRAY/classes.jar:libs/zxing-core-3.5.3.jar:libs/androidx-webkit-1.11.0.jar" \
   -d build/classes $(find app/src -name '*.java')
 "$BT/d8" --lib "$ANDROID_JAR" --min-api 24 --output build/dex \
-  $(find build/classes -name '*.class') "$XRAY/classes.jar" libs/zxing-core-3.5.3.jar
+  $(find build/classes -name '*.class') "$XRAY/classes.jar" libs/zxing-core-3.5.3.jar libs/androidx-webkit-1.11.0.jar
 cd build
 zip -q base.apk -j dex/classes.dex
 mkdir -p lib/arm64-v8a lib/armeabi-v7a

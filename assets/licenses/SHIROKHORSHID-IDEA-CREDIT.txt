@@ -1,0 +1,33 @@
+shirokhorshid-android idea credit (v4.9)
+========================================
+
+shirokhorshid-android is an unofficial Psiphon Android build,
+licensed GPL-3.0 (tunnel-core pinned 2026.12.28 in the research
+notes supplied by the owner). Hex Pro VPN took IDEAS ONLY from
+it; no code, strings, lists, assets or design were copied, and
+Hex Pro VPN keeps its own identity, scope and implementation.
+
+Ideas adopted in v4.9, reimplemented from scratch against the
+bundled Aether/Psiphon core's own verified config surface:
+- user-selectable Psiphon tunnel protocol (groups + single
+  protocols, wired into LimitTunnelProtocols /
+  InitialLimitTunnelProtocols);
+- "Beast Mode" parallel connection workers slider
+  (ConnectionWorkerPoolSize);
+- expanded Psiphon exit-region list;
+- exit-IP display with a hide-IP eye;
+- connection/server history with data-transfer totals;
+- stealth/disguise launcher icon + name.
+
+Ideas NOT adopted, honestly: Inproxy/WebRTC protocol selection
+(the bundled core ships no broker specs and pins Inproxy
+selection probability to 0, so it could only fail), and an
+upstream-proxy setting (the Aether core owns upstream chaining
+for the Psiphon modes; a user upstream proxy would conflict
+with the MASQUE/Psiphon chain shapes).
+
+Psiphon protocol names and config keys used here are Psiphon
+tunnel-core's own public configuration surface (GPL-3.0, see
+psiphon-tunnel-core-LICENSE.txt), verified against the bundled
+Aether core source and binary — not taken from
+shirokhorshid-android's code.

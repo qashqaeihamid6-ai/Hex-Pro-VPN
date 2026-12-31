@@ -1,3 +1,99 @@
+Hex Pro VPN — third-party notices (v4.9)
+=========================================
+
+This file indexes every third-party component bundled in the APK
+and every project whose ideas were used. Full license texts and
+per-component credits live beside this file in assets/licenses/
+(and in the source repo). The long Aether crate-by-crate notices
+follow this index, unmodified.
+
+IMPORTANT LICENSING NOTE (owner decision pending)
+-------------------------------------------------
+Hex Pro VPN's own source is currently published under the MIT
+License (see LICENSE in the repo). However, the APK bundles the
+Aether core binary, which is AGPL-3.0-only, and the Psiphon
+tunnel core, which is GPL-3.0. Distributing a combined work that
+includes AGPL/GPL binaries normally requires the whole
+distribution to comply with those licenses (source offer,
+license terms for the combined work, etc.). Whether to relicense
+the project (e.g. AGPL-3.0) or restructure distribution is an
+open decision for the owner; this notice does NOT relicense
+anything and does not resolve that question. It is flagged here
+and in the README so it is not lost.
+
+Bundled binaries / libraries
+----------------------------
+
+1. Aether core v2.5.0 — AGPL-3.0-only
+   CluvexStudio, https://github.com/CluvexStudio/Aether
+   Official Android release binaries (aether-android-arm64 /
+   armv7 tarballs), SHA-256 verified, bundled unmodified as
+   libaether.so. Full text: aether-LICENSE.txt. Its Rust crate
+   notices are the bulk of this file, below the index.
+   Not affiliated with Cloudflare.
+
+2. Psiphon tunnel core — GPL-3.0
+   Psiphon Inc., https://github.com/Psiphon-Labs/psiphon-tunnel-core
+   Binary taken unmodified from the same official Aether release
+   tarballs (pt/psiphon-tunnel-core), bundled as libpsiphon.so.
+   Full text: psiphon-tunnel-core-LICENSE.txt; its own notices:
+   psiphon-tunnel-core-THIRD-PARTY-NOTICES.txt.
+
+3. Xray core via AndroidLibXrayLite v26.12.22 — MPL-2.0
+   https://github.com/2dust/AndroidLibXrayLite (Xray-core:
+   https://github.com/XTLS/Xray-core). classes.jar + libgojni.so
+   bundled unmodified. MPL-2.0 text:
+   https://www.mozilla.org/en-US/MPL/2.0/
+
+4. ZXing core 3.5.3 — Apache-2.0
+   https://github.com/zxing/zxing — QR decoding, bundled
+   unmodified as libs/zxing-core-3.5.3.jar.
+   Text: ZXING-APACHE-2.0.txt, credit: ZXING-CREDIT.txt.
+
+5. AndroidX WebKit 1.11.0 — Apache-2.0
+   Google Maven, classes.jar of the official AAR; WebView
+   ProxyController for Mozilla sign-in routing.
+   Text: ANDROIDX-WEBKIT-APACHE-2.0.txt,
+   credit: ANDROIDX-WEBKIT-CREDIT.txt.
+
+6. org.json (JSON-java) 20240303 — JSON License (test-only)
+   https://github.com/stleary/JSON-java — used only by the JVM
+   tests (tests/json.jar), not shipped in the APK.
+
+Protocol reimplementation
+-------------------------
+
+7. foxhole-vpn — MIT, Copyright (c) Dier Cohen
+   https://github.com/DierCohen/foxhole-vpn
+   The Firefox VPN engine protocol was documented by foxhole;
+   this app is a native Java reimplementation, no Node code
+   bundled. Credit: FOXHOLE-MIT-CREDIT.txt.
+   Unofficial; not affiliated with Mozilla. Using a Mozilla
+   account in an unofficial app may conflict with Mozilla's
+   Terms of Service; see the warning in the Firefox tab.
+
+Ideas only (no code, assets, or design taken)
+---------------------------------------------
+
+8.  arman-vpn-client (GPL-3.0) — WARP speed ideas, Mozilla
+    sign-in over an upstream leg. ARMAN-IDEA-CREDIT.txt.
+9.  LML VPN (GPL-3.0) — connection order, three-step guidance,
+    fastest-known-path-first. LML-IDEA-CREDIT.txt.
+10. MLM VPN (GPL-3.0) — per-network method ranking idea;
+    Psiphon server-entry public key as published in independent
+    open-source clients (public half only, not a credential).
+    MLM-IDEA-CREDIT.txt.
+11. UAC SNI Spoofer for Android (AGPL-3.0) — staged fallback /
+    live progress idea. UAC-IDEA-CREDIT.txt.
+12. shirokhorshid-android (GPL-3.0, unofficial Psiphon build) —
+    protocol selection, Beast Mode workers, region list,
+    exit-IP display, server history, stealth icon ideas only.
+    SHIROKHORSHID-IDEA-CREDIT.txt.
+
+================================================================
+Aether 2.5.0 crate notices follow (verbatim from upstream).
+================================================================
+
 Third-party notices for aether 2.5.0
 Target: aarch64-linux-android, features: tor
 
