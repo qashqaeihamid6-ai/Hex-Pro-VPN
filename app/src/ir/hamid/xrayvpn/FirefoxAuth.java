@@ -73,8 +73,68 @@ public final class FirefoxAuth {
     public static boolean shouldRetry(int code) {
         return code == 408 || code == 502 || code == 503 || code == 504;
     }
-    /** Local SOCKS of a running engine (control-plane fallback); 0 = none. */
+    /** Local SOCKS of a running engine (control-plane route); 0 = none.
+     *  Set by VpnEngineService: the previous engine's SOCKS while
+     *  switching to Firefox, and the Firefox chain's own SOCKS once
+     *  connected (pass refresh then rides the tunnel; the provider
+     *  in VpnEngineService hands the in-flight refresh the current
+     *  pass instead of deadlocking on the refresh lock). */
     public static volatile int controlSocksPort = 0;
+
+    // v5.2 strict control-plane timeouts. Before: direct first,
+    // 3 attempts x (15s connect + 20s read) + sleeps, SOCKS only
+    // after all that -- with Mozilla direct blocked (filtered
+    // network) a ProxyPass refresh hung for minutes, and the
+    // eventual SOCKS attempt deadlocked against the pass lock.
+    public static final int DIRECT_CONNECT_MS = 6000;
+    public static final int DIRECT_READ_MS = 8000;
+    public static final int SOCKS_CONNECT_MS = 6000;
+    public static final int SOCKS_READ_MS = 10000;
+    /** Hard cap on attempts per control-plane request. */
+    public static final int MAX_CONTROL_ATTEMPTS = 3;
+
+    /** Route order for one control-plane request: the running
+     *  engine's SOCKS first when available (direct Mozilla is
+     *  exactly what filtered networks block), direct as the
+     *  fallback; direct only when no engine SOCKS is up.
+     *  Entries are SOCKS ports, 0 = direct. */
+    public static int[] routeOrder(int socksPort) {
+        return socksPort > 0 ? new int[]{socksPort, 0} : new int[]{0};
+    }
+    public static int connectTimeoutMs(int route) {
+        return route > 0 ? SOCKS_CONNECT_MS : DIRECT_CONNECT_MS;
+    }
+    public static int readTimeoutMs(int route) {
+        return route > 0 ? SOCKS_READ_MS : DIRECT_READ_MS;
+    }
+    /** Worst-case wall time of one httpRetry call, for tests/docs. */
+    public static long worstCaseControlMs(int socksPort) {
+        long total = 0;
+        for (int route : routeOrder(socksPort)) {
+            total += connectTimeoutMs(route) + readTimeoutMs(route);
+        }
+        // One transient retry of the cheapest route + sleeps.
+        return total + DIRECT_CONNECT_MS + DIRECT_READ_MS + 1000;
+    }
+
+    // Pass-refresh decisions (v5.2 anti-deadlock). While a refresh
+    // is in flight on another thread -- e.g. the refresh itself
+    // is riding the Firefox tunnel and the proxy worker asks for
+    // a pass to dial Guardian -- the caller must NEVER block on
+    // the refresh lock: that is a circular wait (refresh waits
+    // for the HTTP response, the worker waits for the lock).
+    public static final int PASS_USE_CURRENT = 0;
+    public static final int PASS_REFRESH = 1;
+    public static final int PASS_FAIL_FAST = 2;
+    public static int passDecision(boolean refreshing,
+                                   boolean sameThread,
+                                   boolean hasToken,
+                                   boolean expiredOrNear) {
+        if (refreshing && !sameThread) {
+            return hasToken ? PASS_USE_CURRENT : PASS_FAIL_FAST;
+        }
+        return expiredOrNear ? PASS_REFRESH : PASS_USE_CURRENT;
+    }
 
     public static boolean isSessionToken(String s) {
         return s != null && s.trim().matches("[0-9a-fA-F]{64}");
@@ -192,8 +252,8 @@ public final class FirefoxAuth {
                 ? (HttpURLConnection) new URL(url).openConnection(new Proxy(
                         Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", socksPort)))
                 : (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(20000);
+        c.setConnectTimeout(connectTimeoutMs(socksPort));
+        c.setReadTimeout(readTimeoutMs(socksPort));
         c.setRequestMethod(method);
         c.setRequestProperty("User-Agent",
                 "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0");
@@ -208,6 +268,7 @@ public final class FirefoxAuth {
             }
         }
         Resp r = new Resp();
+        try {
         r.code = c.getResponseCode();
         for (Map.Entry<String, java.util.List<String>> e : c.getHeaderFields().entrySet()) {
             if (e.getKey() != null && !e.getValue().isEmpty()) {
@@ -230,40 +291,71 @@ public final class FirefoxAuth {
         } catch (Exception bodyError) {
             r.body = "";
         }
-        c.disconnect();
         return r;
+        } finally {
+            c.disconnect();
+        }
     }
 
-    /** Retry transient failures; if direct is blocked (IO/406/451) and a
-     *  local engine SOCKS is up, retry control-plane through it once. */
-    static Resp httpRetry(String stage, String method, String url, String body,
-                          Map<String, String> headers) throws Exception {
+    /**
+     * v5.2 control-plane routing: running-engine SOCKS first when
+     * available, direct fallback; direct only otherwise. Strict
+     * per-route timeouts (see constants) and at most
+     * MAX_CONTROL_ATTEMPTS attempts total, so a blocked direct
+     * path can no longer hang a ProxyPass refresh: worst case is
+     * worstCaseControlMs(controlSocksPort), not minutes.
+     * A route that answers 406/451 (region/method refusal, the
+     * filtered-network signature) falls through to the next
+     * route; a transient 408/502/503/504 retries the same route
+     * once within the attempt cap. Hawk headers are per-request
+     * but a replay within seconds is what the old code did too.
+     */
+    static Resp httpRetry(String stage, String method, String url,
+                          String body, Map<String, String> headers)
+            throws Exception {
+        int[] routes = routeOrder(controlSocksPort);
         Exception lastIo = null;
-        for (int attempt = 0; attempt < 3; attempt++) {
-            try {
-                Resp r = http(method, url, body, headers);
-                if ((r.code == 406 || r.code == 451) && controlSocksPort > 0) {
-                    try {
-                        Resp via = http(method, url, body, headers, controlSocksPort);
-                        if (via.code != 406 && via.code != 451) return via;
-                    } catch (Exception ignored) {}
+        Resp lastResp = null;
+        int attempts = 0;
+        for (int route : routes) {
+            boolean retriedTransient = false;
+            while (attempts < MAX_CONTROL_ATTEMPTS) {
+                attempts++;
+                try {
+                    Resp r = http(method, url, body, headers, route);
+                    lastResp = r;
+                    if ((r.code == 406 || r.code == 451)
+                            && route != routes[routes.length - 1]) {
+                        break; // try the next route
+                    }
+                    if (shouldRetry(r.code) && !retriedTransient
+                            && attempts < MAX_CONTROL_ATTEMPTS) {
+                        retriedTransient = true;
+                        try { Thread.sleep(500); }
+                        catch (Exception ignored) {}
+                        continue;
+                    }
                     return r;
+                } catch (java.io.IOException e) {
+                    lastIo = e;
+                    // IO failure: next route. Direct-only (no
+                    // engine up) gets one same-route retry for a
+                    // flaky network, still within the cap.
+                    if (routes.length == 1 && attempts < 2) {
+                        try { Thread.sleep(500); }
+                        catch (Exception ignored) {}
+                        continue;
+                    }
+                    break;
                 }
-                if (!shouldRetry(r.code) || attempt == 2) return r;
-            } catch (java.io.IOException e) {
-                lastIo = e;
-                if (attempt == 2) break;
             }
-            try { Thread.sleep(800L * (attempt + 1)); } catch (Exception ignored) {}
         }
-        if (controlSocksPort > 0) {
-            try { return http(method, url, body, headers, controlSocksPort); }
-            catch (Exception ignored) {}
-        }
+        if (lastResp != null) return lastResp;
         String host = new URL(url).getHost();
         throw new StageException(stage, 0, host + " "
                 + (lastIo == null ? "" : lastIo.getClass().getSimpleName()
-                   + (lastIo.getMessage() == null ? "" : " " + lastIo.getMessage())));
+                   + (lastIo.getMessage() == null ? ""
+                      : " " + lastIo.getMessage())));
     }
 
     /** Mint FxA OAuth access token from session token. */
@@ -312,7 +404,7 @@ public final class FirefoxAuth {
         h.put("Authorization", "Bearer " + accessToken);
         Resp r = httpRetry("guardian", "GET", GUARDIAN + "/api/v1/fpn/token", null, h);
         if (r.code == 401) throw new StageException("guardian", 401, I18n.t("ورود موزیلا رد شد؛ دوباره وارد شو"));
-        if (r.code == 403) throw new StageException("guardian", 403, I18n.t("این حساب موزیلا به VPN فایرفاکس دسترسی ندارد"));
+        if (r.code == 403) throw new StageException("guardian", 403, I18n.t("حساب هنوز برای VPN فایرفاکس فعال نشده؛ از تب فایرفاکس فعال‌سازی را بزن"));
         if (r.code == 429) throw new StageException("guardian", 429, I18n.t("سهمیه‌ی ماهانه‌ی فایرفاکس (۵۰ گیگ) تمام شده"));
         if (r.code == 451) throw new StageException("guardian", 451, I18n.t("VPN فایرفاکس در این منطقه در دسترس نیست"));
         if (r.code != 200) throw new StageException("guardian", r.code, nonJsonDetail(r));
@@ -377,6 +469,94 @@ public final class FirefoxAuth {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < 43; i++) sb.append(chars.charAt(r.nextInt(64)));
         return sb.toString();
+    }
+
+    /**
+     * Guardian enrollment (v4.8). Root cause of the 403 «account
+     * has no Firefox VPN access» on new accounts: signing in only
+     * yields an FxA session; the account is not a Guardian proxy
+     * user until it enrolls. Firefox enrolls by opening this URL
+     * in a hidden browser carrying the FxA session cookies; it
+     * redirects to /oauth/success?code=... on success or
+     * /api/v1/fpn/error?error=... on failure. Only after that does
+     * GET /api/v1/fpn/token (fetchPass) stop returning 403. Old
+     * accounts enrolled elsewhere worked, which hid this. (Arman
+     * activates the entitlement similarly — ideas only.)
+     */
+    public static String enrollUrl() {
+        return GUARDIAN + "/api/v1/fpn/auth?experiment=alpha";
+    }
+
+    public static final int ENROLL_PENDING = 0;
+    public static final int ENROLL_OK = 1;
+    public static final int ENROLL_ERROR = 2;
+
+    /** Parsed enrollment redirect. The success code value is
+     *  deliberately never stored or returned (nothing logs it). */
+    public static final class EnrollResult {
+        public final int status;
+        /** Sanitized error param for ENROLL_ERROR, else "". */
+        public final String error;
+        EnrollResult(int status, String error) {
+            this.status = status; this.error = error;
+        }
+    }
+
+    /** Pure parse of a main-frame URL during enrollment. Only the
+     *  exact https://vpn.mozilla.org origin can settle it; every
+     *  other URL (accounts leg, look-alikes, plain HTTP) is
+     *  pending. */
+    public static EnrollResult parseEnrollResult(String url) {
+        EnrollResult pending = new EnrollResult(ENROLL_PENDING, "");
+        if (url == null
+                || !"https".equals(FirefoxLoginPolicy.schemeOf(url))
+                || !"vpn.mozilla.org".equals(
+                        FirefoxLoginPolicy.hostOf(url))) {
+            return pending;
+        }
+        int schemeEnd = url.indexOf("://");
+        int pathStart = url.indexOf('/', schemeEnd + 3);
+        if (pathStart < 0) return pending;
+        String rest = url.substring(pathStart);
+        int hash = rest.indexOf('#');
+        if (hash >= 0) rest = rest.substring(0, hash);
+        String path = rest, query = "";
+        int q = rest.indexOf('?');
+        if (q >= 0) {
+            path = rest.substring(0, q);
+            query = rest.substring(q + 1);
+        }
+        java.util.Map<String, String> params = new HashMap<>();
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq <= 0) continue;
+            try {
+                params.put(java.net.URLDecoder.decode(
+                                pair.substring(0, eq), "UTF-8"),
+                        java.net.URLDecoder.decode(
+                                pair.substring(eq + 1), "UTF-8"));
+            } catch (Exception ignored) {}
+        }
+        if ("/api/v1/fpn/error".equals(path)) {
+            return new EnrollResult(ENROLL_ERROR,
+                    sanitizeEnrollError(params.get("error")));
+        }
+        if ("/oauth/success".equals(path)) {
+            String code = params.get("code");
+            if (code != null && !code.trim().isEmpty()) {
+                return new EnrollResult(ENROLL_OK, "");
+            }
+        }
+        return pending;
+    }
+
+    /** Error params are short machine tokens; anything else is
+     *  reported as "unknown" so a crafted value cannot reach the
+     *  log or a toast verbatim. */
+    static String sanitizeEnrollError(String e) {
+        if (e == null) return "unknown";
+        String t = e.trim();
+        return t.matches("[A-Za-z0-9_.\\-]{1,64}") ? t : "unknown";
     }
 
     /** WebChannel bridge JS injected into Mozilla's sign-in page. */

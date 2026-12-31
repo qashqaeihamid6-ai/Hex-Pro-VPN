@@ -12,10 +12,18 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        // v2.9 language (default Persian); read before any UI/service
-        // string is produced so status text matches the UI language.
-        I18n.EN = "en".equals(getSharedPreferences("hamid_vpn_pro",
-                MODE_PRIVATE).getString("lang", "fa"));
+        // v4.5: canonical prefs (hamid_xray) — migrate the legacy
+        // hamid_vpn_pro Firefox/language keys once, deleting the old
+        // copies so no stale value can return, then read the
+        // language (default Persian) through Store before any
+        // UI/service string is produced.
+        Store.migrateLegacyPrefs(this);
+        I18n.EN = "en".equals(Store.language(this));
+        Theme.init(this);
+        // SOCKS inbound auth (v4.5): let our own HttpURLConnection
+        // SOCKS clients answer the loopback challenge. Scoped to
+        // 127.0.0.1:ConfigBuilder.SOCKS_PORT only (see ChainAuth).
+        ChainAuth.installAuthenticator();
         initCore(this);
     }
 

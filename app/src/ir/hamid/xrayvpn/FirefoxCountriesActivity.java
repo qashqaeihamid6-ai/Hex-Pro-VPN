@@ -35,13 +35,14 @@ import java.util.concurrent.Executors;
  */
 public class FirefoxCountriesActivity extends Activity {
 
-    private static final int BG = Color.parseColor("#080A14");
-    private static final int CARD = Color.parseColor("#141625");
-    private static final int BORDER = Color.parseColor("#2A2E4A");
-    private static final int BRAND = Color.parseColor("#9061FF");
-    private static final int LILAC = Color.parseColor("#B99AFF");
-    private static final int TXT = Color.parseColor("#F5F5FA");
-    private static final int MUTED = Color.parseColor("#989DB5");
+    // v4.6: Theme palette (dark default / light), refreshed in
+    // onCreate before any view is built.
+    private static int BG = Theme.bg();
+    private static int CARD = Theme.card();
+    private static int BORDER = Theme.border();
+    private static int LILAC = Theme.violet();
+    private static int TXT = Theme.txt();
+    private static int MUTED = Theme.muted();
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final List<CountryLatency.Entry> entries = new ArrayList<>();
@@ -83,12 +84,23 @@ public class FirefoxCountriesActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        I18n.EN = "en".equals(getSharedPreferences("hamid_vpn_pro", MODE_PRIVATE)
-                .getString("lang", "fa"));
+        I18n.EN = "en".equals(Store.language(this));
+        Theme.init(this);
+        BG = Theme.bg();
+        CARD = Theme.card();
+        BORDER = Theme.border();
+        LILAC = Theme.violet();
+        TXT = Theme.txt();
+        MUTED = Theme.muted();
         String cur = Store.firefoxCountry(this);
         selected = cur == null ? "" : cur;
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
+        if (Theme.light) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                            | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -168,7 +180,7 @@ public class FirefoxCountriesActivity extends Activity {
         confirm.setGravity(Gravity.CENTER);
         GradientDrawable cbg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{LILAC, BRAND});
+                new int[]{Theme.btnStart(), Theme.btnEnd()});
         cbg.setCornerRadius(dp(20));
         confirm.setBackground(cbg);
         confirm.setPadding(dp(16), dp(16), dp(16), dp(16));
@@ -297,7 +309,7 @@ public class FirefoxCountriesActivity extends Activity {
         cell.setPadding(dp(14), dp(13), dp(14), dp(13));
         if (sel) {
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor("#2A1E52"));
+            bg.setColor(Theme.selected());
             bg.setCornerRadius(dp(14));
             cell.setBackground(bg);
         }
@@ -315,30 +327,30 @@ public class FirefoxCountriesActivity extends Activity {
         int pillBg, pillFg;
         if (auto) {
             pillText = I18n.EN ? "Recommended" : "پیشنهادی";
-            pillBg = Color.parseColor("#2A1E52");
+            pillBg = Theme.selected();
             pillFg = LILAC;
         } else if (ms == CountryLatency.PENDING) {
             pillText = "…";
-            pillBg = Color.parseColor("#23263D");
+            pillBg = Theme.pillNeutralBg();
             pillFg = MUTED;
         } else if (ms < 0) {
             pillText = I18n.EN ? "No response" : "بی‌پاسخ";
-            pillBg = Color.parseColor("#23263D");
+            pillBg = Theme.pillNeutralBg();
             pillFg = MUTED;
         } else {
             pillText = ms + " ms";
             switch (CountryLatency.band(ms)) {
                 case 0:
-                    pillBg = Color.parseColor("#0E3A2E");
-                    pillFg = Color.parseColor("#35E9BB");
+                    pillBg = Theme.pillGoodBg();
+                    pillFg = Theme.pillGoodFg();
                     break;
                 case 1:
-                    pillBg = Color.parseColor("#3D2E10");
-                    pillFg = Color.parseColor("#FFC24D");
+                    pillBg = Theme.pillWarnBg();
+                    pillFg = Theme.pillWarnFg();
                     break;
                 default:
-                    pillBg = Color.parseColor("#3D1620");
-                    pillFg = Color.parseColor("#FF647C");
+                    pillBg = Theme.pillBadBg();
+                    pillFg = Theme.pillBadFg();
             }
         }
         TextView pill = tv(pillText, 13, pillFg, true);

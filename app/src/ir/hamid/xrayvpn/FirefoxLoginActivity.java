@@ -5,9 +5,12 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -19,6 +22,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+
+import androidx.webkit.ProxyConfig;
+import androidx.webkit.ProxyController;
+import androidx.webkit.WebViewFeature;
+
+import java.util.concurrent.Executor;
 
 /**
  * Mozilla sign-in in WebView: credentials typed only into Mozilla's
@@ -38,6 +47,24 @@ import org.json.JSONObject;
  *    removed from the WebView entirely, so no Google page can see
  *    or call it; it is re-added when navigation returns to the
  *    Mozilla accounts origin.
+ *  - v4.4 region gate: Mozilla restricts account creation /
+ *    Firefox VPN for Iranian IPs, and this app is excluded from
+ *    its own TUN, so a direct WebView presented the real IP even
+ *    while connected. When an engine is up, the WebView is
+ *    pointed at the chain's loopback HTTP inbound
+ *    (FirefoxLoginRoute) so Mozilla sees the engine exit; the
+ *    override is cleared when this screen closes. MainActivity
+ *    offers one-tap smart connect first when no engine is up.
+ *  - v4.8 Guardian enrollment: sign-in alone does not make the
+ *    account a Firefox VPN (Guardian) proxy user — fetchPass
+ *    returned HTTP 403 for new accounts because the app never
+ *    enrolled. After the session is captured (and in enroll-only
+ *    mode for already-signed-in accounts), this same WebView —
+ *    FxA cookies shared — loads FirefoxAuth.enrollUrl(); the
+ *    /oauth/success / /api/v1/fpn/error redirect settles it
+ *    (FirefoxAuth.parseEnrollResult, JVM-tested; the success
+ *    code value is never logged). 45 s timeout finishes with an
+ *    honest warning. The bridge is detached on vpn.mozilla.org.
  *  - Google may still refuse OAuth in an embedded WebView
  *    (disallowed_useragent). When that page is detected, an honest
  *    fallback panel offers: open Mozilla sign-in in the system
@@ -46,13 +73,37 @@ import org.json.JSONObject;
  */
 public class FirefoxLoginActivity extends Activity {
 
+    /** Enroll-only mode: skip sign-in, load the Guardian
+     *  enrollment URL directly (FxA cookies may persist from the
+     *  earlier sign-in in this WebView profile). */
+    public static final String EXTRA_ENROLL_ONLY = "enroll_only";
+
     private WebView web;
+    private boolean enrollOnly = false;
+    private volatile boolean enrollPhase = false;
+    private volatile boolean enrollDone = false;
+    private volatile boolean enrollInterrupted = false;
+    private volatile boolean sessionCaptured = false;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable enrollTimeout = () -> {
+        if (enrollDone || isFinishing()) return;
+        enrollDone = true;
+        VpnEngineService.logEvent("[firefox:guardian] enroll timeout");
+        Toast.makeText(this, I18n.t(
+                "فعال‌سازی VPN فایرفاکس کامل نشد؛ از تب فایرفاکس دوباره تلاش کن"),
+                Toast.LENGTH_LONG).show();
+        // Session already saved (normal flow): sign-in itself
+        // succeeded, enrollment can be retried from the tab.
+        setResult(sessionCaptured ? RESULT_OK : RESULT_CANCELED);
+        finish();
+    };
     private LinearLayout fallback;
     private volatile boolean handled = false;
     private volatile boolean bridgeAttached = false;
     private volatile boolean fallbackShown = false;
     /** Last main-frame URL seen (page start / history update). */
     private volatile String currentUrl = "";
+    private boolean proxyOverrideSet = false;
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
@@ -75,10 +126,57 @@ public class FirefoxLoginActivity extends Activity {
         }
     }
 
-    /** Keep bridge exposure in sync with where the user is. */
+    /** Keep bridge exposure in sync with where the user is:
+     *  attached only on the accounts origin; detached on Google
+     *  and on vpn.mozilla.org (Guardian enrollment leg). */
     private void syncBridge(String url) {
-        if (FirefoxLoginPolicy.isGoogleOAuthUrl(url)) detachBridge();
-        else if (FirefoxLoginPolicy.isAccountsOrigin(url)) attachBridge();
+        if (FirefoxLoginPolicy.isGoogleOAuthUrl(url)
+                || FirefoxLoginPolicy.isGuardianOrigin(url)) {
+            detachBridge();
+        } else if (FirefoxLoginPolicy.isAccountsOrigin(url)) {
+            attachBridge();
+        }
+    }
+
+    /** Start Guardian enrollment in this WebView (UI thread).
+     *  force restarts it after an interruption (Google fallback
+     *  detour during enroll-only re-auth). */
+    private void startEnroll(boolean force) {
+        if (enrollPhase && !force) return;
+        enrollPhase = true;
+        enrollDone = false;
+        detachBridge();
+        VpnEngineService.logEvent("[firefox:guardian] enroll start"
+                + (enrollOnly ? " (enroll-only)" : ""));
+        handler.removeCallbacks(enrollTimeout);
+        handler.postDelayed(enrollTimeout, 45000);
+        web.loadUrl(FirefoxAuth.enrollUrl());
+    }
+
+    /** Settle enrollment from a main-frame URL, if it is the
+     *  success/error redirect. No code value is ever logged. */
+    private void checkEnroll(String url) {
+        if (!enrollPhase || enrollDone || url == null) return;
+        FirefoxAuth.EnrollResult r = FirefoxAuth.parseEnrollResult(url);
+        if (r.status == FirefoxAuth.ENROLL_PENDING) return;
+        enrollDone = true;
+        handler.removeCallbacks(enrollTimeout);
+        try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+        if (r.status == FirefoxAuth.ENROLL_OK) {
+            Store.setFirefoxEnrolled(this, true);
+            VpnEngineService.logEvent("[firefox:guardian] enroll ok");
+            Toast.makeText(this, I18n.t("VPN فایرفاکس فعال شد ✅"),
+                    Toast.LENGTH_LONG).show();
+            setResult(RESULT_OK);
+        } else {
+            VpnEngineService.logEvent(
+                    "[firefox:guardian] enroll error: " + r.error);
+            Toast.makeText(this, I18n.t(
+                    "فعال‌سازی VPN فایرفاکس ناموفق بود؛ دوباره تلاش کن")
+                    + " (" + r.error + ")", Toast.LENGTH_LONG).show();
+            setResult(sessionCaptured ? RESULT_OK : RESULT_CANCELED);
+        }
+        finish();
     }
 
     @Override
@@ -98,7 +196,11 @@ public class FirefoxLoginActivity extends Activity {
                 WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.getSettings().setUserAgentString(
                 "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0");
-        attachBridge();
+        enrollOnly = getIntent() != null && getIntent()
+                .getBooleanExtra(EXTRA_ENROLL_ONLY, false);
+        // Enroll-only starts on vpn.mozilla.org: no bridge there;
+        // syncBridge attaches it if the flow lands on accounts.
+        if (!enrollOnly) attachBridge();
         web.setWebViewClient(new WebViewClient() {
             private void inject(WebView view, String url) {
                 // Exact origin, not a substring match: a URL merely
@@ -143,11 +245,14 @@ public class FirefoxLoginActivity extends Activity {
                     android.graphics.Bitmap favicon) {
                 currentUrl = url == null ? "" : url;
                 syncBridge(currentUrl);
-                inject(v, url);
+                checkEnroll(url);
+                if (!enrollDone) inject(v, url);
             }
             @Override public void onPageFinished(WebView v, String url) {
                 currentUrl = url == null ? "" : url;
                 syncBridge(currentUrl);
+                checkEnroll(url);
+                if (enrollDone) return;
                 inject(v, url);
                 // SPA may register its listener after load; re-inject once.
                 v.postDelayed(() -> inject(v, v.getUrl()), 1500);
@@ -172,7 +277,8 @@ public class FirefoxLoginActivity extends Activity {
                     boolean isReload) {
                 currentUrl = url == null ? "" : url;
                 syncBridge(currentUrl);
-                inject(v, url);
+                checkEnroll(url);
+                if (!enrollDone) inject(v, url);
             }
             @Override public void onReceivedSslError(WebView v,
                     android.webkit.SslErrorHandler handler,
@@ -201,7 +307,103 @@ public class FirefoxLoginActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         setContentView(root);
-        web.loadUrl(FirefoxAuth.signInUrl());
+        loadInitial();
+    }
+
+    /**
+     * Load Mozilla sign-in (or, enroll-only, the Guardian
+     * enrollment URL), proxied through the connected engine when
+     * possible so Mozilla does not region-block the phone's real
+     * IP (v4.4/v4.6 behavior; v4.7's internal DE route is gone).
+     * Direct load only when no engine is up (the user chose to
+     * continue anyway) or the WebView provider cannot take a
+     * proxy override — both logged honestly.
+     */
+    private void loadInitial() {
+        final String url = enrollOnly
+                ? FirefoxAuth.enrollUrl() : FirefoxAuth.signInUrl();
+        boolean supported = false;
+        try {
+            supported = WebViewFeature.isFeatureSupported(
+                    WebViewFeature.PROXY_OVERRIDE);
+        } catch (Exception ignored) {}
+        final boolean sup = supported;
+        new Thread(() -> {
+            boolean listening = VpnEngineService.running
+                    && VpnEngineService.socksListening(ConfigBuilder.SOCKS_PORT);
+            int route = FirefoxLoginRoute.decide(
+                    VpnEngineService.running, listening, sup);
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                if (route == FirefoxLoginRoute.PROXIED) {
+                    try {
+                        ProxyConfig cfg = new ProxyConfig.Builder()
+                                .addProxyRule(FirefoxLoginRoute.proxyRule())
+                                .build();
+                        Executor main = r -> runOnUiThread(r);
+                        ProxyController.getInstance().setProxyOverride(
+                                cfg, main, () -> {
+                                    proxyOverrideSet = true;
+                                    VpnEngineService.logEvent(
+                                            "[firefox:login] "
+                                            + (enrollOnly ? "enroll" : "sign-in")
+                                            + " routed through connected engine ("
+                                            + FirefoxLoginRoute.proxyRule()
+                                            + " exit=" + VpnEngineService.exitLoc + ")");
+                                    if (!enrollOnly) {
+                                        Toast.makeText(this, I18n.t(
+                                                "ورود موزیلا از مسیر موتور وصل‌شده باز شد"),
+                                                Toast.LENGTH_SHORT).show();
+                                    }
+                                    loadInitialUrl(url);
+                                });
+                        return;
+                    } catch (Exception e) {
+                        VpnEngineService.logEvent(
+                                "[firefox:login] proxy override failed: " + e);
+                    }
+                }
+                if (route == FirefoxLoginRoute.DIRECT_UNSUPPORTED) {
+                    VpnEngineService.logEvent(
+                            "[firefox:login] WebView proxy override unsupported; direct load, Mozilla may region-block");
+                    if (!enrollOnly) {
+                        Toast.makeText(this, I18n.t(
+                                "این مرورگر داخلی پروکسی نمی‌گیرد؛ موزیلا ممکن است ساخت حساب را مسدود کند"),
+                                Toast.LENGTH_LONG).show();
+                    }
+                } else {
+                    VpnEngineService.logEvent(
+                            "[firefox:login] no engine up; direct load, Mozilla may region-block account creation");
+                }
+                loadInitialUrl(url);
+            });
+        }, "firefox-login-route").start();
+    }
+
+    private void loadInitialUrl(String url) {
+        if (enrollOnly) {
+            Toast.makeText(this, I18n.t("در حال فعال‌سازی VPN فایرفاکس…"),
+                    Toast.LENGTH_SHORT).show();
+            startEnroll(false);
+        } else {
+            web.loadUrl(url);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacks(enrollTimeout);
+        try { CookieManager.getInstance().flush(); } catch (Exception ignored) {}
+        if (proxyOverrideSet) {
+            try {
+                Executor main = r -> runOnUiThread(r);
+                ProxyController.getInstance()
+                        .clearProxyOverride(main, () -> {});
+            } catch (Exception ignored) {}
+            proxyOverrideSet = false;
+        }
+        if (web != null) web.destroy();
+        super.onDestroy();
     }
 
     private TextView label(String fa, int sp, String color, boolean bold) {
@@ -281,6 +483,9 @@ public class FirefoxLoginActivity extends Activity {
         box.addView(action("برگشت به ورود با ایمیل همین‌جا", false, v -> {
             fallbackShown = false;
             fallback.setVisibility(View.GONE);
+            // Enroll-only re-auth detour: enrollment restarts once
+            // the session is captured again (bridge handler).
+            if (enrollOnly) enrollInterrupted = true;
             attachBridge();
             web.loadUrl(FirefoxAuth.signInUrl());
         }));
@@ -329,11 +534,26 @@ public class FirefoxLoginActivity extends Activity {
                                 : "[firefox:login] session save failed");
                         runOnUiThread(() -> {
                             if (ok) {
-                                Toast.makeText(FirefoxLoginActivity.this,
-                                        I18n.t("ورود موزیلا انجام شد ✅"),
-                                        Toast.LENGTH_LONG).show();
-                                setResult(RESULT_OK);
-                                finish();
+                                sessionCaptured = true;
+                                try {
+                                    CookieManager.getInstance().flush();
+                                } catch (Exception ignored) {}
+                                if (!enrollPhase || enrollInterrupted) {
+                                    // v4.8: enroll with Guardian in
+                                    // this same WebView (cookies
+                                    // shared) before finishing, or
+                                    // fetchPass stays 403. Restart
+                                    // after a fallback detour.
+                                    boolean restart = enrollInterrupted;
+                                    enrollInterrupted = false;
+                                    Toast.makeText(FirefoxLoginActivity.this,
+                                            I18n.t("ورود موزیلا انجام شد؛ در حال فعال‌سازی VPN فایرفاکس…"),
+                                            Toast.LENGTH_LONG).show();
+                                    startEnroll(restart);
+                                }
+                                // else: enroll-only re-auth captured
+                                // mid-OAuth; let that flow settle
+                                // enrollment on its own redirect.
                             } else {
                                 // Stay on the sign-in page for a retry;
                                 // never claim success.

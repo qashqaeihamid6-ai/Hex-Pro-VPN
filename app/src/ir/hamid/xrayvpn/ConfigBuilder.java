@@ -10,6 +10,11 @@ import org.json.JSONObject;
 public class ConfigBuilder {
 
     public static final int SOCKS_PORT = 10808;
+    // Loopback HTTP inbound (v4.4): the Mozilla sign-in WebView is
+    // pointed here so account creation rides the connected engine
+    // (the app itself is excluded from the TUN, so without this
+    // Mozilla saw the phone's real, region-blocked IP).
+    public static final int HTTP_PORT = 10809;
     public static final int MTU = 1280; // v3.1 arman idea: IPv6 min, avoids frag on mobile
 
     /** Full config with TUN inbound, used when the VPN is on. */
@@ -33,6 +38,22 @@ public class ConfigBuilder {
      */
     public static String buildSocksChainConfig(int socksPort, boolean tcpDns)
             throws Exception {
+        return buildSocksChainConfig(socksPort, tcpDns, null, null);
+    }
+
+    /**
+     * SOCKS-chain config with upstream credentials (v4.5): when the
+     * chained local SOCKS server itself requires username/password
+     * auth, pass them here and they are emitted as the flat
+     * settings.user/settings.pass the current core expects. Both
+     * null/empty = noauth upstream (Aether/Firefox servers today).
+     */
+    public static String buildSocksChainConfig(int socksPort, boolean tcpDns,
+                                               String user, String pass)
+            throws Exception {
+        if (socksPort < 1 || socksPort > 65535) {
+            throw new Exception(I18n.t("پورت لینک معتبر نیست"));
+        }
         JSONObject out = new JSONObject();
         out.put("tag", "proxy");
         out.put("protocol", "socks");
@@ -43,6 +64,11 @@ public class ConfigBuilder {
         // broke the whole TUN chain even when the tunnel itself validated.
         settings.put("address", "127.0.0.1");
         settings.put("port", socksPort);
+        if (user != null && !user.isEmpty()
+                && pass != null && !pass.isEmpty()) {
+            settings.put("user", user);
+            settings.put("pass", pass);
+        }
         out.put("settings", settings);
         return build(out, true, tcpDns).toString();
     }
@@ -89,22 +115,42 @@ public class ConfigBuilder {
         }
         JSONObject socks = new JSONObject();
         socks.put("tag", "socks");
-        // Loopback-only bind: the SOCKS inbound is never reachable
-        // from the LAN/Wi-Fi. Auth stays "noauth" on purpose: every
-        // client of this port (NetUtil probes, Firefox control-plane,
-        // UI checks — other files) speaks a no-auth SOCKS greeting,
-        // so adding credentials here alone would break the chain.
-        // Residual exposure is local apps on the device while the
-        // VPN runs; closing that needs auth in all clients at once.
+        // Loopback-only bind AND username/password auth (v4.5,
+        // ChainAuth per-process credentials): never reachable from
+        // the LAN, and other apps on the phone can no longer use
+        // the tunnel through this port while the VPN runs. Our own
+        // clients authenticate via NetUtil's RFC 1929 greeting or
+        // ChainAuth's scoped Authenticator (HttpURLConnection).
+        ChainAuth.installAuthenticator();
         socks.put("listen", "127.0.0.1");
         socks.put("port", SOCKS_PORT);
         socks.put("protocol", "socks");
         JSONObject socksSettings = new JSONObject();
-        socksSettings.put("auth", "noauth");
+        socksSettings.put("auth", "password");
+        JSONArray accounts = new JSONArray();
+        JSONObject account = new JSONObject();
+        account.put("user", ChainAuth.user());
+        account.put("pass", ChainAuth.pass());
+        accounts.put(account);
+        socksSettings.put("accounts", accounts);
         socksSettings.put("udp", true);
         socks.put("settings", socksSettings);
         socks.put("sniffing", sniffing());
         inbounds.put(socks);
+        // HTTP inbound stays noauth ON PURPOSE (v4.5 decision):
+        // its only client is the Mozilla sign-in WebView via
+        // ProxyController, which cannot supply proxy credentials —
+        // accounts here would 407 the sign-in. Loopback-only bind
+        // is the mitigation; residual risk is other local apps
+        // using 10809 while the VPN runs. Tightening further means
+        // only opening this inbound during sign-in (service-side).
+        JSONObject http = new JSONObject();
+        http.put("tag", "http");
+        http.put("listen", "127.0.0.1");
+        http.put("port", HTTP_PORT);
+        http.put("protocol", "http");
+        http.put("sniffing", sniffing());
+        inbounds.put(http);
         root.put("inbounds", inbounds);
 
         JSONArray outbounds = new JSONArray();
@@ -124,6 +170,7 @@ public class ConfigBuilder {
         JSONArray dnsInbounds = new JSONArray();
         dnsInbounds.put("tun");
         dnsInbounds.put("socks");
+        dnsInbounds.put("http");
         dnsRule.put("inboundTag", dnsInbounds);
         dnsRule.put("port", "53");
         dnsRule.put("outboundTag", "dns-out");
@@ -143,6 +190,17 @@ public class ConfigBuilder {
         privateRule.put("ip", privateIps);
         privateRule.put("outboundTag", "direct");
         rules.put(privateRule);
+        // QUIC blackhole (v4.5): UDP/443 (HTTP/3) is dropped so
+        // browsers/apps fall back to TCP/TLS through the proxy
+        // instead of QUIC paths that filtered networks cut, stall,
+        // or use to bypass SNI-based handling. Private/LAN UDP/443
+        // above stays direct; DNS (53) is handled before this.
+        JSONObject quicRule = new JSONObject();
+        quicRule.put("type", "field");
+        quicRule.put("network", "udp");
+        quicRule.put("port", "443");
+        quicRule.put("outboundTag", "block");
+        rules.put(quicRule);
         // Everything else through the proxy.
         JSONObject allRule = new JSONObject();
         allRule.put("type", "field");
@@ -155,14 +213,17 @@ public class ConfigBuilder {
         routing.put("rules", rules);
         root.put("routing", routing);
 
+        // Traffic stats (v4.5): read through the core's native
+        // CoreController.queryAllOutboundTrafficStats() (verified
+        // in libv2ray classes.jar via javap), which needs stats{}
+        // plus policy.system outbound counters — kept below. No
+        // gRPC api/dokodemo-door inbound is opened: that would
+        // expose a control plane to every local app for numbers
+        // the native call already returns in-process. Per-user
+        // level stats were dropped (nobody reads them; pure
+        // overhead). See parseTrafficStats for the wire format.
         root.put("stats", new JSONObject());
         JSONObject policy = new JSONObject();
-        JSONObject levels = new JSONObject();
-        JSONObject level0 = new JSONObject();
-        level0.put("statsUserUplink", true);
-        level0.put("statsUserDownlink", true);
-        levels.put("0", level0);
-        policy.put("levels", levels);
         JSONObject system = new JSONObject();
         system.put("statsOutboundUplink", true);
         system.put("statsOutboundDownlink", true);
@@ -178,10 +239,55 @@ public class ConfigBuilder {
         JSONArray dest = new JSONArray();
         dest.put("http");
         dest.put("tls");
-        dest.put("quic");
+        // No "quic": UDP/443 is blackholed above, so QUIC sniffing
+        // could never produce a usable destination.
         s.put("destOverride", dest);
-        s.put("routeOnly", true);
+        // routeOnly OFF (v4.5): the sniffed domain replaces the
+        // destination, so resolution happens through the proxy
+        // (remote DNS) instead of trusting the possibly poisoned
+        // local answer the app dialled. With routeOnly on, TUN
+        // traffic kept the local-DNS IP and domain rules/DNS
+        // handling never really applied to it.
+        s.put("routeOnly", false);
         return s;
+    }
+
+    /**
+     * Parse CoreController.queryAllOutboundTrafficStats() output:
+     * "tag,direction,value;tag,direction,value;" where direction is
+     * uplink|downlink. IMPORTANT: the native call RESETS the
+     * counters it returns, so values are deltas since the last
+     * query — the caller must accumulate. Returns tag -> {up, down}
+     * bytes; empty map for null/empty/garbage input.
+     */
+    public static java.util.Map<String, long[]> parseTrafficStats(String raw) {
+        java.util.Map<String, long[]> out = new java.util.HashMap<>();
+        if (raw == null || raw.trim().isEmpty()) return out;
+        for (String entry : raw.split(";")) {
+            String[] parts = entry.trim().split(",");
+            if (parts.length != 3) continue;
+            long value;
+            try {
+                value = Long.parseLong(parts[2].trim());
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (value < 0) continue;
+            long[] pair = out.get(parts[0].trim());
+            if (pair == null) {
+                pair = new long[2];
+                out.put(parts[0].trim(), pair);
+            }
+            if ("uplink".equals(parts[1].trim())) pair[0] += value;
+            else if ("downlink".equals(parts[1].trim())) pair[1] += value;
+        }
+        return out;
+    }
+
+    /** {uplink, downlink} delta bytes for the "proxy" outbound. */
+    public static long[] proxyTrafficDelta(String raw) {
+        long[] pair = parseTrafficStats(raw).get("proxy");
+        return pair == null ? new long[]{0, 0} : pair;
     }
 
     private static JSONObject simpleOutbound(String tag, String protocol) throws Exception {

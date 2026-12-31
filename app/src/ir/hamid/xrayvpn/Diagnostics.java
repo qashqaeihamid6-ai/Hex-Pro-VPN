@@ -76,6 +76,9 @@ public final class Diagnostics {
         line(sb, progress, I18n.t("endpointهای پاسخ‌گو: ") + okEdges + I18n.t(" از ") + edges.length);
         udpDns(sb, progress);
         localBind(sb, progress);
+        // Core traffic counters (proxy outbound) or the honest
+        // TrafficStats fallback; no credentials involved.
+        line(sb, progress, VpnEngineService.trafficStatsLine());
         firefox(sb, progress, ctx);
         line(sb, progress, I18n.t("پایان تشخیص. اگر وصل نمی‌شوی همین گزارش را بفرست."));
         return sb.toString();

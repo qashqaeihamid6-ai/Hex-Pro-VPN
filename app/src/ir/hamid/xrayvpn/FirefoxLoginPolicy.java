@@ -88,6 +88,12 @@ public final class FirefoxLoginPolicy {
                 && "accounts.firefox.com".equals(hostOf(url));
     }
 
+    /** Exact Guardian origin (vpn.mozilla.org), enrollment leg. */
+    public static boolean isGuardianOrigin(String url) {
+        return "https".equals(schemeOf(url))
+                && "vpn.mozilla.org".equals(hostOf(url));
+    }
+
     /** True while the Google OAuth page is the main frame. */
     public static boolean isGoogleOAuthUrl(String url) {
         return "https".equals(schemeOf(url))

@@ -9,18 +9,23 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.net.ssl.SNIHostName;
 import javax.net.ssl.SSLParameters;
@@ -77,6 +82,15 @@ public final class FirefoxProxy {
     /** First attempt on the server's own port (2499) alone. */
     public volatile String primaryConnect = "";
     public volatile int primaryConnectStatus = 0;
+    /** Hard caps: at most this many tunnels relaying at once, plus
+     *  this many accepted sockets waiting for a worker. Each tunnel
+     *  also uses one extra relay thread (client -> upstream). */
+    static final int MAX_WORKERS = 64;
+    static final int MAX_QUEUED = 128;
+    /** After one relay direction ends (half-close), the other gets
+     *  this long to finish before both sockets are force-closed,
+     *  so a peer that never closes cannot leak the thread/socket. */
+    static final long HALF_CLOSE_GRACE_MS = 30000;
     private final Set<Object> active =
             Collections.newSetFromMap(new ConcurrentHashMap<Object, Boolean>());
 
@@ -88,11 +102,23 @@ public final class FirefoxProxy {
     public synchronized int start() throws Exception {
         listener = new ServerSocket(0, 128, InetAddress.getByName("127.0.0.1"));
         port = listener.getLocalPort();
-        pool = Executors.newCachedThreadPool(r -> {
-            Thread t = new Thread(r, "firefox-proxy");
-            t.setDaemon(true);
-            return t;
-        });
+        // Bounded pool (v4.5): a cached pool let a local app (or a
+        // page opening hundreds of sockets through the TUN) spawn
+        // unbounded relay threads. core == max so threads are
+        // created on demand up to the cap instead of queueing
+        // behind a small core; idle threads time out. Excess
+        // connections are rejected in acceptLoop and closed there.
+        ThreadPoolExecutor bounded = new ThreadPoolExecutor(
+                MAX_WORKERS, MAX_WORKERS, 60, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(MAX_QUEUED),
+                r -> {
+                    Thread t = new Thread(r, "firefox-proxy");
+                    t.setDaemon(true);
+                    return t;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+        bounded.allowCoreThreadTimeOut(true);
+        pool = bounded;
         running = true;
         Thread accept = new Thread(this::acceptLoop, "firefox-accept");
         accept.setDaemon(true);
@@ -103,7 +129,9 @@ public final class FirefoxProxy {
     public synchronized void stop() {
         running = false;
         try { if (listener != null) listener.close(); } catch (Exception ignored) {}
+        listener = null;
         if (pool != null) pool.shutdownNow();
+        pool = null;
         // Close live tunnels too: shutdownNow alone leaves relay
         // threads blocked on socket reads after a user cancel.
         for (Object o : active) {
@@ -117,63 +145,157 @@ public final class FirefoxProxy {
 
     private void acceptLoop() {
         while (running) {
+            Socket client = null;
             try {
-                Socket client = listener.accept();
-                pool.execute(() -> handle(client));
+                client = listener.accept();
+                final Socket accepted = client;
+                pool.execute(() -> handle(accepted));
+            } catch (RejectedExecutionException rejected) {
+                // Pool + queue full (or stopping): refuse this one
+                // connection gracefully instead of queueing sockets
+                // without bound. The client sees a closed SOCKS
+                // connection and can retry.
+                try { if (client != null) client.close(); }
+                catch (Exception ignored) {}
+                if (!running) return;
             } catch (Exception e) {
+                try { if (client != null) client.close(); }
+                catch (Exception ignored) {}
                 if (!running) return;
             }
         }
     }
 
+    /**
+     * SOCKS5 username/password sub-negotiation (RFC 1929) against
+     * the per-connect ChainAuth credentials. The greeting must offer
+     * method 0x02; no-auth (0x00) is never accepted, so another local
+     * app cannot use this proxy (and the user's Guardian quota)
+     * just by finding the loopback port. Fails closed when ChainAuth
+     * has no credentials. Constant-time comparison; credentials are
+     * never logged.
+     */
+    private boolean authenticate(InputStream in, OutputStream out,
+                                 byte[] methods) throws Exception {
+        boolean offered = false;
+        for (byte m : methods) if (m == 2) offered = true;
+        String user = ChainAuth.user();
+        String pass = ChainAuth.pass();
+        if (!offered || user == null || user.isEmpty()
+                || pass == null || pass.isEmpty()) {
+            out.write(new byte[]{5, (byte) 0xFF});
+            out.flush();
+            return false;
+        }
+        out.write(new byte[]{5, 2});
+        out.flush();
+        byte[] head = readN(in, 2); // version, ulen
+        if (head == null || head[0] != 1 || head[1] == 0) return false;
+        byte[] userBytes = readN(in, head[1] & 0xFF);
+        byte[] plen = readN(in, 1);
+        if (userBytes == null || plen == null || plen[0] == 0) return false;
+        byte[] passBytes = readN(in, plen[0] & 0xFF);
+        if (passBytes == null) return false;
+        boolean ok = MessageDigest.isEqual(userBytes,
+                        user.getBytes(StandardCharsets.UTF_8))
+                & MessageDigest.isEqual(passBytes,
+                        pass.getBytes(StandardCharsets.UTF_8));
+        out.write(new byte[]{1, (byte) (ok ? 0 : 1)});
+        out.flush();
+        return ok;
+    }
+
+    /**
+     * One tunnel's two relay directions, reference-counted. Each
+     * direction releases its reference when it ends; the last one
+     * closes BOTH sockets explicitly. The first direction to end
+     * also arms a grace timer (on its own exiting thread): if the
+     * peer half-closed and then never finishes, both sockets are
+     * force-closed after HALF_CLOSE_GRACE_MS instead of leaking a
+     * blocked relay thread + sockets forever. stop() closing the
+     * active sockets unblocks both directions immediately.
+     */
+    private static final class Tunnel {
+        private final Socket client;
+        private final Upstream upstream;
+        private final AtomicInteger refs = new AtomicInteger(2);
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+
+        Tunnel(Socket client, Upstream upstream) {
+            this.client = client;
+            this.upstream = upstream;
+        }
+
+        void release(boolean armGraceTimer) {
+            int left = refs.decrementAndGet();
+            if (left <= 0) {
+                closeBoth();
+                return;
+            }
+            if (armGraceTimer && !closed.get()) {
+                try {
+                    Thread.sleep(HALF_CLOSE_GRACE_MS);
+                } catch (InterruptedException ignored) {
+                }
+                closeBoth();
+            }
+        }
+
+        void closeBoth() {
+            if (!closed.compareAndSet(false, true)) return;
+            try { client.close(); } catch (Exception ignored) {}
+            try { upstream.close(); } catch (Exception ignored) {}
+        }
+    }
+
     private void handle(Socket client) {
         Upstream upstream = null;
+        Tunnel tunnel = null;
         active.add(client);
         try {
             client.setSoTimeout(30000);
             InputStream in = client.getInputStream();
             OutputStream out = client.getOutputStream();
             byte[] hello = readN(in, 2);
-            if (hello == null || hello[0] != 5) { client.close(); return; }
-            if (readN(in, hello[1] & 0xFF) == null) { client.close(); return; }
-            out.write(new byte[]{5, 0});
-            out.flush();
+            if (hello == null || hello[0] != 5) return;
+            byte[] methods = readN(in, hello[1] & 0xFF);
+            if (methods == null) return;
+            if (!authenticate(in, out, methods)) return;
             byte[] head = readN(in, 4);
-            if (head == null || head[0] != 5) { client.close(); return; }
+            if (head == null || head[0] != 5) return;
             if (head[1] != 1) { // CONNECT only; UDP ASSOCIATE rejected
                 out.write(new byte[]{5, 7, 0, 1, 0, 0, 0, 0, 0, 0});
-                client.close();
+                out.flush();
                 return;
             }
             String host;
             int atyp = head[3] & 0xFF;
             if (atyp == 1) {
                 byte[] a = readN(in, 4);
-                if (a == null) { client.close(); return; }
+                if (a == null) return;
                 host = (a[0] & 0xFF) + "." + (a[1] & 0xFF) + "."
                         + (a[2] & 0xFF) + "." + (a[3] & 0xFF);
             } else if (atyp == 3) {
                 byte[] len = readN(in, 1);
-                if (len == null) { client.close(); return; }
+                if (len == null) return;
                 byte[] hb = readN(in, len[0] & 0xFF);
-                if (hb == null) { client.close(); return; }
+                if (hb == null) return;
                 host = new String(hb, StandardCharsets.UTF_8);
             } else if (atyp == 4) {
                 byte[] a = readN(in, 16);
-                if (a == null) { client.close(); return; }
+                if (a == null) return;
                 host = "[" + InetAddress.getByAddress(a).getHostAddress() + "]";
             } else {
-                client.close();
                 return;
             }
             byte[] pb = readN(in, 2);
-            if (pb == null) { client.close(); return; }
+            if (pb == null) return;
             int targetPort = ((pb[0] & 0xFF) << 8) | (pb[1] & 0xFF);
 
             upstream = dialUpstream(host, targetPort);
             if (upstream == null) {
                 out.write(new byte[]{5, 1, 0, 1, 0, 0, 0, 0, 0, 0});
-                client.close();
+                out.flush();
                 return;
             }
             active.add(upstream);
@@ -183,19 +305,41 @@ public final class FirefoxProxy {
             upstream.setTimeout(0);
             final Upstream up = upstream;
             final Socket cl = client;
+            tunnel = new Tunnel(cl, up);
+            final Tunnel tun = tunnel;
+            // Client -> upstream on its own thread; upstream ->
+            // client on this worker. Each direction half-closes the
+            // far side on exit (never a full socket close, which
+            // would truncate a response still in flight after a
+            // client half-close) and releases its tunnel reference;
+            // the last release — or the grace timer — closes both.
             Thread a = new Thread(() -> relayStreams(
                     safeIn(cl), up.out(),
-                    () -> { try { up.out().close(); } catch (Exception ignored) {} },
-                    () -> { try { cl.close(); } catch (Exception ignored) {} }));
+                    up::shutdownOutput,
+                    () -> tun.release(true)), "firefox-relay-up");
             a.setDaemon(true);
             a.start();
             relayStreams(up.in(), out,
-                    () -> { try { cl.shutdownOutput(); } catch (Exception ignored) {} },
-                    up::close);
-        } catch (Exception e) {
-            try { client.close(); } catch (Exception ignored) {}
-            try { if (upstream != null) upstream.close(); } catch (Exception ignored) {}
+                    () -> {
+                        try { cl.shutdownOutput(); }
+                        catch (Exception ignored) {}
+                    },
+                    () -> tun.release(false));
+        } catch (Exception ignored) {
+            // finally closes both ends explicitly.
         } finally {
+            // Explicit close on every path (auth failure, bad
+            // request, dial failure, normal tunnel end): previously
+            // the success path never closed the client socket and
+            // relied on the peer, leaking fd + relay thread when
+            // the peer stayed open and idle.
+            if (tunnel != null) {
+                tunnel.closeBoth();
+            } else {
+                try { client.close(); } catch (Exception ignored) {}
+                try { if (upstream != null) upstream.close(); }
+                catch (Exception ignored) {}
+            }
             active.remove(client);
             if (upstream != null) active.remove(upstream);
         }
@@ -218,6 +362,9 @@ public final class FirefoxProxy {
         InputStream in();
         OutputStream out();
         void setTimeout(int ms) throws Exception;
+        /** Half-close the sending side only (client EOF): the
+         *  response direction must stay open. */
+        void shutdownOutput();
         void close();
     }
 
@@ -231,6 +378,11 @@ public final class FirefoxProxy {
             try { return socket.getOutputStream(); } catch (Exception e) { return null; }
         }
         public void setTimeout(int ms) throws Exception { socket.setSoTimeout(ms); }
+        public void shutdownOutput() {
+            // NOT out().close(): closing a Socket's OutputStream
+            // closes the whole socket, truncating the response.
+            try { socket.shutdownOutput(); } catch (Exception ignored) {}
+        }
         public void close() { try { socket.close(); } catch (Exception ignored) {} }
     }
 
@@ -302,7 +454,7 @@ public final class FirefoxProxy {
             // made every *.m1.fastly-masque.net handshake fail with
             // "Trust anchor not found" (v3.3 field diag). Hostname
             // verification stays on via HTTPS endpoint identification.
-            SSLSocketFactory f = FirefoxTls.socketFactory();
+            SSLSocketFactory f = sharedFactory();
             SSLSocket tls = (SSLSocket) f.createSocket(raw, server.hostname,
                     upPort, true);
             SSLParameters params = tls.getSSLParameters();
@@ -325,6 +477,32 @@ public final class FirefoxProxy {
             try { raw.close(); } catch (Exception ignored) {}
             throw e;
         }
+    }
+
+    /**
+     * One shared SSLSocketFactory (hence one shared SSLContext and
+     * its client SSLSession cache) for every upstream dial, instead
+     * of resolving the factory per connection: repeat CONNECTs to
+     * the same Fastly host can resume the TLS session (PSK /
+     * session ticket) instead of a full handshake each time.
+     * FirefoxTls already builds that context once (composite trust
+     * manager); this only pins the reference. Hostname verification
+     * and SNI are still set per-socket in openTls, so resumption
+     * never skips identity checks for a different host.
+     */
+    private static volatile SSLSocketFactory sharedFactory;
+
+    private static SSLSocketFactory sharedFactory() throws Exception {
+        SSLSocketFactory f = sharedFactory;
+        if (f == null) {
+            synchronized (FirefoxProxy.class) {
+                if (sharedFactory == null) {
+                    sharedFactory = FirefoxTls.socketFactory();
+                }
+                f = sharedFactory;
+            }
+        }
+        return f;
     }
 
     private static void setAlpnReflective(SSLSocket tls, String alpn) {
@@ -792,6 +970,9 @@ public final class FirefoxProxy {
 
         public InputStream in() { return inStream; }
         public OutputStream out() { return outStream; }
+        public void shutdownOutput() { // END_STREAM
+            try { outStream.close(); } catch (Exception ignored) {}
+        }
         public void setTimeout(int ms) throws Exception { tls.setSoTimeout(ms); }
         public void close() {
             closed = true;
