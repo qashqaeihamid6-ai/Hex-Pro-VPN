@@ -28,10 +28,11 @@ public class UiViews {
     public static final int STATE_ON = 2;
 
     public static int accentFor(int state) {
+        // Theme-aware (v4.6): darker accents on the light nav.
         switch (state) {
-            case STATE_ON: return Color.parseColor("#35E9BB");
-            case STATE_CONNECTING: return Color.parseColor("#55B8FF");
-            default: return Color.parseColor("#B99AFF");
+            case STATE_ON: return Theme.teal();
+            case STATE_CONNECTING: return Theme.blue();
+            default: return Theme.violet();
         }
     }
 
@@ -62,7 +63,11 @@ public class UiViews {
         private int state = STATE_OFF;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        public HeroView(Context ctx) { super(ctx); }
+        public HeroView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
 
         public void setState(int s) {
             if (s != state) { state = s; invalidate(); }
@@ -342,7 +347,11 @@ public class UiViews {
     public static class PreviewBgView extends View {
         private int state = STATE_OFF;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        public PreviewBgView(Context ctx) { super(ctx); }
+        public PreviewBgView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         public void setState(int s) {
             if (s != state) { state = s; invalidate(); }
         }
@@ -351,16 +360,25 @@ public class UiViews {
             super.onDraw(c);
             int w = getWidth(), h = getHeight();
             if (w == 0 || h == 0) return;
-            int centre = state == STATE_ON ? Color.parseColor("#0F3D33")
+            // v5.0: light hero on light theme (owner request);
+            // dark/AMOLED keep the exact preview gradient.
+            int centre = Theme.light
+                    ? (state == STATE_ON ? Color.parseColor("#CDEEE2")
+                            : state == STATE_CONNECTING
+                                    ? Color.parseColor("#D3E6FA")
+                                    : Color.parseColor("#E2D8FA"))
+                    : state == STATE_ON ? Color.parseColor("#0F3D33")
                     : state == STATE_CONNECTING
                             ? Color.parseColor("#1D2F57")
                             : Color.parseColor("#302054");
+            int mid = Theme.light ? Color.parseColor("#EFEAFB")
+                    : Color.parseColor("#15132A");
+            int edgeC = Theme.light ? Color.parseColor("#F4F5FB")
+                    : Color.parseColor("#0B0C16");
             float cx = w / 2f, cy = h * 0.24f;
             float r = (float) Math.hypot(w / 2f, Math.max(cy, h - cy));
             paint.setShader(new RadialGradient(cx, cy, r,
-                    new int[]{centre, Color.parseColor("#15132A"),
-                            Color.parseColor("#0B0C16"),
-                            Color.parseColor("#0B0C16")},
+                    new int[]{centre, mid, edgeC, edgeC},
                     new float[]{0f, 0.37f, 0.72f, 1f},
                     Shader.TileMode.CLAMP));
             c.drawRect(0, 0, w, h, paint);
@@ -372,7 +390,11 @@ public class UiViews {
      *  (viewBox 390x170, preserveAspectRatio="none", opacity .65). */
     public static class MountainsView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        public MountainsView(Context ctx) { super(ctx); }
+        public MountainsView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
 
         private Path poly(float sx, float sy, float[][] pts) {
             Path p = new Path();
@@ -395,33 +417,38 @@ public class UiViews {
                     {0,170}});
             back.close();
             paint.setStyle(Paint.Style.FILL);
+            // v5.0 light theme: pale violet ridges on the light sky.
             paint.setShader(new LinearGradient(0, 0, 0, getHeight(),
-                    Color.parseColor("#7953B0"), Color.parseColor("#10101C"),
+                    Color.parseColor(Theme.light ? "#B79AFF" : "#7953B0"),
+                    Color.parseColor(Theme.light ? "#E7DEFF" : "#10101C"),
                     Shader.TileMode.CLAMP));
             c.drawPath(back, paint);
             paint.setShader(null);
-            // middle layer #171429
+            // middle layer #171429 (light: #CDBBF5)
             Path mid = poly(sx, sy, new float[][]{{0,64},{45,80},{67,76},
                     {108,106},{139,110},{184,141},{250,112},{282,102},
                     {303,88},{336,87},{390,43},{390,170},{0,170}});
             mid.close();
-            paint.setColor(Color.parseColor("#171429"));
+            paint.setColor(Color.parseColor(
+                    Theme.light ? "#CDBBF5" : "#171429"));
             c.drawPath(mid, paint);
             // ridge highlight stroke #b899ed
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(Math.max(1f, sx));
-            paint.setColor(Color.parseColor("#B899ED"));
+            paint.setColor(Color.parseColor(
+                    Theme.light ? "#8B5CF6" : "#B899ED"));
             c.drawPath(poly(sx, sy, new float[][]{{0,27},{26,39},{48,65},
                     {68,56},{113,91}}), paint);
             c.drawPath(poly(sx, sy, new float[][]{{283,72},{312,77},
                     {351,31},{367,40},{390,17}}), paint);
-            // front layer #10101d
+            // front layer #10101d (light: #B79AFF)
             Path front = poly(sx, sy, new float[][]{{0,94},{52,114},
                     {86,110},{146,141},{202,153},{261,132},{301,121},
                     {341,99},{390,85},{390,170},{0,170}});
             front.close();
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(Color.parseColor("#10101D"));
+            paint.setColor(Color.parseColor(
+                    Theme.light ? "#A78BFA" : "#10101D"));
             c.drawPath(front, paint);
             c.restore();
         }
@@ -431,7 +458,11 @@ public class UiViews {
      *  #ba9aff (viewBox 28x32), drawn at 26x29dp by the caller. */
     public static class BrandLogoView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        public BrandLogoView(Context ctx) { super(ctx); }
+        public BrandLogoView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         @Override
         protected void onDraw(Canvas c) {
             super.onDraw(c);
@@ -440,7 +471,7 @@ public class UiViews {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             paint.setStrokeWidth(1.8f * sx);
-            paint.setColor(Color.parseColor("#BA9AFF"));
+            paint.setColor(Theme.heroViolet());
             Path hex = new Path();
             hex.moveTo(14 * sx, 2 * sy);
             hex.lineTo(26 * sx, 9 * sy);
@@ -468,7 +499,14 @@ public class UiViews {
         private int state = STATE_OFF;
         private float progress = -1f;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        public PreviewPowerView(Context ctx) { super(ctx); }
+        public PreviewPowerView(Context ctx) {
+            super(ctx);
+            // v4.5 a11y: main connect button; MainActivity sets
+            // its contentDescription per state.
+            setFocusable(true);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
         public void setState(int s, float prog) {
             state = s;
             progress = prog;
@@ -500,11 +538,21 @@ public class UiViews {
                             ? Color.argb(0x55, 0x55, 0xB8, 0xFF)
                             : Color.argb(0x55, 0x99, 0x66, 0xFF);
             // glass fill: radial #372358 -> #17122e (state-tinted)
-            int glassIn = state == STATE_ON ? Color.parseColor("#0E3A30")
+            int glassIn = Theme.light
+                    ? (state == STATE_ON ? Color.parseColor("#D9F5EA")
+                            : state == STATE_CONNECTING
+                                    ? Color.parseColor("#DCEEFF")
+                                    : Color.parseColor("#EDE6FF"))
+                    : state == STATE_ON ? Color.parseColor("#0E3A30")
                     : state == STATE_CONNECTING
                             ? Color.parseColor("#17315E")
                             : Color.parseColor("#372358");
-            int glassOut = state == STATE_ON ? Color.parseColor("#0A1F1B")
+            int glassOut = Theme.light
+                    ? (state == STATE_ON ? Color.parseColor("#B7E8D4")
+                            : state == STATE_CONNECTING
+                                    ? Color.parseColor("#B9D9F7")
+                                    : Color.parseColor("#D8C8FF"))
+                    : state == STATE_ON ? Color.parseColor("#0A1F1B")
                     : state == STATE_CONNECTING
                             ? Color.parseColor("#0D1830")
                             : Color.parseColor("#17122E");
@@ -549,12 +597,15 @@ public class UiViews {
             inner.lineTo(18 * sx, 53 * sy);
             inner.close();
             paint.setStrokeWidth(1.5f * u);
-            paint.setColor(Color.argb(59, 0xBD, 0x9B, 0xFF));
+            paint.setColor(Theme.light
+                    ? Color.argb(90, 0x6D, 0x3B, 0xD1)
+                    : Color.argb(59, 0xBD, 0x9B, 0xFF));
             c.drawPath(inner, paint);
             // power glyph, stroke 6 round: M80 52V85, M62 65a30 30 0 1 0 36 0
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(6 * u);
-            paint.setColor(Color.parseColor("#E8DCFF"));
+            paint.setColor(Theme.light
+                    ? Theme.heroTxt() : Color.parseColor("#E8DCFF"));
             c.drawLine(80 * sx, 52 * sy, 80 * sx, 85 * sy, paint);
             RectF arc = new RectF(50 * sx, 59 * sy, 110 * sx, 119 * sy);
             Path glyph = new Path();
@@ -584,7 +635,11 @@ public class UiViews {
         private String code = "";
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        public FlagView(Context ctx) { super(ctx); }
+        public FlagView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
 
         public void setCode(String c) {
             String v = c == null ? "" : c.toUpperCase(Locale.US);
@@ -722,7 +777,11 @@ public class UiViews {
         private int level = 0;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        public SignalView(Context ctx) { super(ctx); }
+        public SignalView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
 
         public void set(int lvl, int col) {
             level = lvl; color = col; invalidate();
@@ -754,6 +813,8 @@ public class UiViews {
 
         public RadioView(Context ctx, boolean sel) {
             super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
             selected = sel;
         }
 
@@ -784,7 +845,7 @@ public class UiViews {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setShader(null);
                 paint.setStrokeWidth(Math.max(1.4f, r * 0.14f));
-                paint.setColor(Color.parseColor("#55566A"));
+                paint.setColor(Theme.radioRing());
                 c.drawCircle(cx, cy, r - paint.getStrokeWidth() / 2f, paint);
             }
         }
@@ -795,7 +856,11 @@ public class UiViews {
         private double value = 0;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        public GaugeView(Context ctx) { super(ctx); }
+        public GaugeView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
 
         public void setValue(double v) {
             value = Math.max(0, v);
@@ -820,7 +885,7 @@ public class UiViews {
             paint.setStrokeCap(Paint.Cap.ROUND);
             // track
             paint.setStrokeWidth(r * 0.055f);
-            paint.setColor(Color.parseColor("#241B3D"));
+            paint.setColor(Theme.gaugeTrack());
             paint.setShader(null);
             c.drawArc(arc, start, sweep, false, paint);
             // ticks + labels
@@ -834,19 +899,19 @@ public class UiViews {
                 float x2 = cx + (float) Math.cos(a) * r * 0.82f;
                 float y2 = cy + (float) Math.sin(a) * r * 0.82f;
                 paint.setStrokeWidth(r * 0.012f);
-                paint.setColor(Color.parseColor("#8B7FB8"));
+                paint.setColor(Theme.gaugeTick());
                 c.drawLine(x1, y1, x2, y2, paint);
                 float lx = cx + (float) Math.cos(a) * r * 0.70f;
                 float ly = cy + (float) Math.sin(a) * r * 0.70f;
                 paint.setStyle(Paint.Style.FILL);
                 paint.setTextSize(r * 0.085f);
-                paint.setColor(Color.parseColor("#A79FC0"));
+                paint.setColor(Theme.gaugeLabel());
                 c.drawText(labels[i], lx, ly + r * 0.03f, paint);
                 paint.setStyle(Paint.Style.STROKE);
             }
             // minor ticks
             paint.setStrokeWidth(r * 0.007f);
-            paint.setColor(Color.parseColor("#4A3E73"));
+            paint.setColor(Theme.gaugeMinor());
             for (int i = 0; i <= 60; i++) {
                 double a = Math.toRadians(start + sweep * i / 60f);
                 float x1 = cx + (float) Math.cos(a) * r * 0.90f;
@@ -887,6 +952,8 @@ public class UiViews {
 
         public ArtView(Context ctx, int kind) {
             super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
             this.kind = kind;
         }
 
@@ -1133,7 +1200,11 @@ public class UiViews {
     public static class ScanFrameView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
-        public ScanFrameView(Context ctx) { super(ctx); }
+        public ScanFrameView(Context ctx) {
+            super(ctx);
+            setImportantForAccessibility(
+                    IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
 
         @Override
         protected void onDraw(Canvas c) {
