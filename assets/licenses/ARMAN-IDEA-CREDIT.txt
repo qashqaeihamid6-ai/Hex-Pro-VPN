@@ -1,3 +1,6 @@
 WARP speed ideas (SNI-first ladder, parallel SNI probe,
 fragment tuning, cut-short detection) inspired by
 armanlife/arman-vpn-client (GPL-3.0). Ideas only; no code taken.
+
+Mozilla sign-in carried over an upstream engine leg (v4.4)
+also inspired by arman-vpn-client. Ideas only; no code taken.

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="ir.hamid.xrayvpn"
-    android:versionCode="22"
-    android:versionName="4.3">
+    android:versionCode="31"
+    android:versionName="5.2">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -20,19 +20,79 @@
         android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:allowBackup="false"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="false"
         android:supportsRtl="true"
         android:extractNativeLibs="true">
 
+        <!-- v4.9 stealth/disguise: the launcher entry is an
+             activity-alias so it can swap icon+name (Hex Pro VPN
+             <-> plain Notes) without touching MainActivity.
+             Exactly one alias is enabled at a time; explicit
+             intents to .MainActivity (notification/widget/tile)
+             work in both modes. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden">
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity-alias
+            android:name=".LauncherDefault"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Hex Pro VPN"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherStealth"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/stealth_label"
+            android:icon="@drawable/ic_stealth"
+            android:roundIcon="@drawable/ic_stealth">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- v4.9 home-screen widget -->
+        <receiver
+            android:name=".HexWidgetProvider"
+            android:exported="false"
+            android:label="Hex Pro VPN">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hex_info" />
+        </receiver>
+
+        <!-- v4.9 Quick Settings tile -->
+        <service
+            android:name=".HexTileService"
+            android:exported="true"
+            android:label="Hex Pro VPN"
+            android:icon="@drawable/ic_tile"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
+        </service>
 
         <activity
             android:name=".FirefoxLoginActivity"
