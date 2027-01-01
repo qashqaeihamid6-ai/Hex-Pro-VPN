@@ -65,12 +65,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 import libv2ray.Libv2ray;
 
 /**
- * Hex Pro VPN 2.7 — complete UI redesign to the owner's violet-glass
- * reference design: deep violet/indigo theme, mountain hero with a
- * glossy hexagonal power button (violet disconnected, blue connecting,
- * teal connected), glass cards, floating nav, engines + advanced
- * sub-page, speed gauge, guide accordion, profiles, diagnostics.
- * Persian RTL. All engines/flows unchanged from 2.6; presentation only.
+ * Hex Pro VPN 6.0 — complete theme redesign to the owner's light
+ * navy reference (style/ideas only, own implementation): soft
+ * gray-blue background, white cards, deep navy primary, connecting
+ * timer on top, download/upload cards, circular power button with
+ * a thick navy ring (blue connecting, teal connected), server /
+ * profile rows with flags, thick-arc speed gauge, history bar
+ * chart, minimal bottom nav. Dark/AMOLED navy variants kept.
+ * Persian RTL default + English. All engines/flows preserved;
+ * presentation only.
  */
 public class MainActivity extends Activity {
 
@@ -82,8 +85,8 @@ public class MainActivity extends Activity {
     private static final int REQ_BACKUP_IMPORT = 15;
     static final String COPYRIGHT = "© Hamid Qashqaei";
 
-    // v2.7 violet-glass design system; v4.6 values come from the
-    // Theme palette (dark default / light), refreshed in onCreate
+    // v6.0 navy design system; values come from the Theme palette
+    // (light default / dark / AMOLED), refreshed in onCreate
     // before any view is built. Not final: recreate() after the
     // settings toggle re-reads them for the new theme.
     private static int BG = Theme.bg();
@@ -139,6 +142,7 @@ public class MainActivity extends Activity {
     private UiViews.FlagView flagView;
     private UiViews.SignalView signalView;
     private TextView brandVpnTv, statusPillTv, statusTv, subtitleTv,
+            timerTv, summarySubTv,
             summaryCurrentTv,
             countryTv, ipTv, pingTv, engineTv, bannerSubTv;
     private IconView pillIcon, bannerIcon;
@@ -436,7 +440,7 @@ public class MainActivity extends Activity {
         GradientDrawable g = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Theme.btnStart(), Theme.btnEnd()});
-        g.setCornerRadius(dp(22));
+        g.setCornerRadius(dp(16));
         return g;
     }
 
@@ -465,7 +469,8 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setLayoutDirection(dir());
-        c.setBackground(glassBg(CARD, 20, BORDER));
+        c.setBackground(roundedBg(CARD, 18, BORDER));
+        c.setElevation(dp(2));
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -491,14 +496,14 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    /** Big violet gradient primary button with optional icon. */
+    /** Big navy primary button with optional icon. */
     private LinearLayout primaryButton(String text, int icon) {
         LinearLayout b = row();
         b.setGravity(Gravity.CENTER);
         b.setContentDescription(I18n.t(text));
         b.setBackground(gradientBtnBg());
         b.setPadding(dp(16), dp(16), dp(16), dp(16));
-        b.setElevation(dp(6));
+        b.setElevation(dp(3));
         TextView label = tv(text, 16, Color.WHITE, true);
         label.setGravity(Gravity.CENTER);
         b.addView(label);
@@ -519,7 +524,7 @@ public class MainActivity extends Activity {
         LinearLayout b = row();
         b.setGravity(Gravity.CENTER);
         b.setContentDescription(I18n.t(text));
-        b.setBackground(glassBg(CARD, 22, BORDER));
+        b.setBackground(roundedBg(CARD, 16, BORDER));
         b.setPadding(dp(16), dp(15), dp(16), dp(15));
         TextView label = tv(text, 15, TXT, true);
         label.setGravity(Gravity.CENTER);
@@ -607,7 +612,7 @@ public class MainActivity extends Activity {
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setLayoutDirection(dir());
-        texts.addView(tv(title, 27, TXT, true));
+        texts.addView(tv(title, 24, TXT, true));
         if (subtitle != null) {
             TextView sub = tv(subtitle, 13, MUTED, false);
             sub.setPadding(0, dp(3), 0, 0);
@@ -653,20 +658,15 @@ public class MainActivity extends Activity {
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
         nav.setLayoutDirection(dir());
-        nav.setBackground(glassBg(Theme.navBg(), 28, BORDER));
+        nav.setBackground(roundedBg(Theme.navBg(), 24, BORDER));
         nav.setPadding(dp(6), dp(6), dp(6), dp(6));
-        nav.setElevation(dp(12));
+        nav.setElevation(dp(6));
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setLayoutDirection(dir());
             item.setGravity(Gravity.CENTER);
-            View glowLine = new View(this);
-            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(30), dp(3));
-            glp.gravity = Gravity.CENTER_HORIZONTAL;
-            glp.setMargins(0, 0, 0, dp(3));
-            item.addView(glowLine, glp);
             IconView icon = new IconView(this, icons[i], FAINT);
             LinearLayout.LayoutParams iconLp =
                     new LinearLayout.LayoutParams(dp(23), dp(23));
@@ -688,7 +688,7 @@ public class MainActivity extends Activity {
             item.addView(label, labelLp);
             item.setPadding(0, dp(4), 0, dp(4));
             item.setContentDescription(I18n.t(labels[i]));
-            item.setTag(new Object[]{icon, label, icons[i], glowLine, targets[i],
+            item.setTag(new Object[]{icon, label, icons[i], null, targets[i],
                     labels[i]});
             item.setOnClickListener(v -> {
                 advancedOpen = targets[idx] == 1;
@@ -714,27 +714,13 @@ public class MainActivity extends Activity {
             label.setTypeface(sel
                     ? Typeface.create("sans-serif-medium", Typeface.BOLD)
                     : Typeface.create("sans-serif", Typeface.NORMAL));
-            View glowLine = (View) pair[3];
-            if (sel) {
-                GradientDrawable gd = new GradientDrawable();
-                gd.setColor(accent);
-                gd.setCornerRadius(dp(2));
-                glowLine.setBackground(gd);
-                glowLine.setVisibility(View.VISIBLE);
-            } else {
-                glowLine.setVisibility(View.INVISIBLE);
-            }
             navBar.getChildAt(i).setContentDescription(I18n.t((String) pair[5])
                     + (sel ? I18n.t(" (انتخاب‌شده)") : ""));
             navBar.getChildAt(i).setSelected(sel);
             if (sel) {
-                GradientDrawable selBg = new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{Color.argb(70, Color.red(accent),
-                                Color.green(accent), Color.blue(accent)),
-                                Color.argb(18, Color.red(accent),
-                                        Color.green(accent), Color.blue(accent))});
-                selBg.setCornerRadius(dp(20));
+                GradientDrawable selBg = new GradientDrawable();
+                selBg.setColor(Theme.selected());
+                selBg.setCornerRadius(dp(18));
                 navBar.getChildAt(i).setBackground(selBg);
             } else {
                 navBar.getChildAt(i).setBackground(null);
@@ -890,24 +876,24 @@ public class MainActivity extends Activity {
                 (v, l, t, r, b, ol, ot, orr, ob) ->
                         column.setMinimumHeight(b - t));
         // MATCH_PARENT + fillViewport: column is at least viewport
-        // tall (spacer pushes the sheet to the bottom) and grows /
+        // tall (spacer pushes notices to the bottom) and grows /
         // scrolls when the expanded editor is taller.
         homeScroll.addView(column, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(homeScroll, match());
 
-        // .top: brand only (preview demo pill dropped in the real app)
+        // Brand row (start-aligned, LTR wordmark).
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(24), dp(25), dp(24), dp(25));
+        top.setPadding(dp(22), dp(18), dp(22), dp(6));
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
         brand.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         brand.setGravity(Gravity.CENTER_VERTICAL);
-        brand.addView(new UiViews.BrandLogoView(this), lp(dp(26), dp(29)));
+        brand.addView(new UiViews.BrandLogoView(this), lp(dp(28), dp(28)));
         LinearLayout brandText = new LinearLayout(this);
         brandText.setOrientation(LinearLayout.HORIZONTAL);
         brandText.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -927,22 +913,65 @@ public class MainActivity extends Activity {
         top.addView(brand);
         column.addView(top);
 
-        // .hero: mountains behind, glass hex power, title, subtitle
-        FrameLayout hero = new FrameLayout(this);
-        hero.setLayoutDirection(dir());
-        UiViews.MountainsView mountains = new UiViews.MountainsView(this);
-        FrameLayout.LayoutParams mLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(170));
-        mLp.gravity = Gravity.BOTTOM;
-        mLp.bottomMargin = dp(15);
-        hero.addView(mountains, mLp);
+        // Connecting timer, top centre (v6.0 reference): label +
+        // big clock, always visible (00:00:00 while idle).
+        TextView timerLabel = previewTv("زمان اتصال", 11,
+                Theme.heroMuted(), false);
+        timerLabel.setGravity(Gravity.CENTER);
+        timerLabel.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        LinearLayout.LayoutParams tlLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlLp.topMargin = dp(8);
+        column.addView(timerLabel, tlLp);
+        timerTv = previewTv(faClock(0), 30, Theme.heroTxt(), true);
+        timerTv.setGravity(Gravity.CENTER);
+        timerTv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        timerTv.setTextDirection(View.TEXT_DIRECTION_LTR);
+        LinearLayout.LayoutParams tmLp = lp(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        tmLp.topMargin = dp(2);
+        tmLp.bottomMargin = dp(12);
+        column.addView(timerTv, tmLp);
+
+        // Server / engine card (white), or the engine editor.
+        LinearLayout serverWrap = new LinearLayout(this);
+        serverWrap.setOrientation(LinearLayout.VERTICAL);
+        serverWrap.setLayoutDirection(dir());
+        serverWrap.setPadding(dp(20), 0, dp(20), 0);
+        if (editing) {
+            LinearLayout editorCard = new LinearLayout(this);
+            editorCard.setOrientation(LinearLayout.VERTICAL);
+            editorCard.setLayoutDirection(dir());
+            editorCard.setBackground(roundedBg(Theme.summaryBg(), 18,
+                    Theme.summaryBorder()));
+            editorCard.setElevation(dp(2));
+            editorCard.setPadding(dp(16), dp(16), dp(16), dp(16));
+            editorCard.addView(engineEditor());
+            serverWrap.addView(editorCard);
+        } else {
+            serverWrap.addView(engineSummary());
+        }
+        column.addView(serverWrap);
+
+        // Download / upload cards, side by side (live rates while
+        // connected, honest zero while idle).
+        LinearLayout speedWrap = new LinearLayout(this);
+        speedWrap.setOrientation(LinearLayout.VERTICAL);
+        speedWrap.setLayoutDirection(dir());
+        speedWrap.setPadding(dp(20), 0, dp(20), 0);
+        speedWrap.addView(speedRowView());
+        column.addView(speedWrap);
+
+        // Circular power button with thick navy ring + status.
         LinearLayout heroCol = new LinearLayout(this);
         heroCol.setOrientation(LinearLayout.VERTICAL);
         heroCol.setLayoutDirection(dir());
         heroCol.setGravity(Gravity.CENTER_HORIZONTAL);
-        heroCol.setPadding(dp(15), dp(13), dp(15), dp(32));
+        heroCol.setPadding(dp(15), dp(20), dp(15), dp(8));
         powerView = new UiViews.PreviewPowerView(this);
-        LinearLayout.LayoutParams pLp = lp(dp(148), dp(158));
+        LinearLayout.LayoutParams pLp = lp(dp(196), dp(196));
         pLp.gravity = Gravity.CENTER_HORIZONTAL;
         powerView.setLayoutParams(pLp);
         powerView.setContentDescription(I18n.t("دکمه‌ی اتصال؛ آماده برای اتصال"));
@@ -953,14 +982,14 @@ public class MainActivity extends Activity {
             onPower();
         });
         heroCol.addView(powerView);
-        statusTv = previewTv("آماده برای اتصال", 19,
+        statusTv = previewTv("آماده برای اتصال", 17,
                 Theme.heroTxt(), true);
         statusTv.setGravity(Gravity.CENTER);
         statusTv.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         LinearLayout.LayoutParams stLp = lp(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        stLp.topMargin = dp(17);
+        stLp.topMargin = dp(14);
         heroCol.addView(statusTv, stLp);
         subtitleTv = previewTv(heroIdleSubtitle(), 12,
                 Theme.heroMuted(), false);
@@ -971,55 +1000,22 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams suLp = lp(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        suLp.topMargin = dp(8);
+        suLp.topMargin = dp(6);
         heroCol.addView(subtitleTv, suLp);
-        hero.addView(heroCol, match());
-        column.addView(hero, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        column.addView(heroCol, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // sheet anchored to the bottom (preview margin-top:auto)
+        // Exit-IP row + stage/error/first-run notices at the bottom.
         View spacer = new View(this);
         column.addView(spacer, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setLayoutDirection(dir());
-        sheet.setPadding(dp(20), dp(12), dp(20), dp(editing ? 24 : 30));
-        if (editing || Theme.light || Theme.amoled) {
-            GradientDrawable sheetBg = new GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    new int[]{Theme.homeSheetTop(),
-                            Theme.homeSheetBottom()});
-            sheetBg.setCornerRadii(new float[]{dp(29), dp(29), dp(29),
-                    dp(29), 0, 0, 0, 0});
-            sheetBg.setStroke(Math.max(1, dp(1)),
-                    Theme.homeSheetBorder());
-            sheet.setBackground(sheetBg);
-            sheet.setElevation(dp(10));
-        }
-        if (editing) {
-            View handle = new View(this);
-            handle.setBackground(roundedBg(
-                    Theme.homeHandle(), 8, 0));
-            LinearLayout.LayoutParams hLp = lp(dp(40), dp(4));
-            hLp.gravity = Gravity.CENTER_HORIZONTAL;
-            hLp.bottomMargin = dp(21);
-            sheet.addView(handle, hLp);
-            sheet.addView(engineEditor());
-        } else {
-            sheet.addView(engineSummary());
-        }
-        sheet.addView(exitRowView());
-        sheet.addView(speedRowView());
-        sheet.addView(homeNotices());
-        View homebar = new View(this);
-        homebar.setBackground(roundedBg(Theme.homeBar(), 6, 0));
-        LinearLayout.LayoutParams hbLp = lp(dp(100), dp(4));
-        hbLp.gravity = Gravity.CENTER_HORIZONTAL;
-        hbLp.topMargin = dp(editing ? 21 : 30);
-        sheet.addView(homebar, hbLp);
-        column.addView(sheet, lp(ViewGroup.LayoutParams.MATCH_PARENT,
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.VERTICAL);
+        bottom.setLayoutDirection(dir());
+        bottom.setPadding(dp(20), 0, dp(20), dp(18));
+        bottom.addView(exitRowView());
+        bottom.addView(homeNotices());
+        column.addView(bottom, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         return root;
     }
@@ -1033,11 +1029,12 @@ public class MainActivity extends Activity {
         exitRow = row();
         exitRow.setBackground(roundedBg(Theme.summaryBg(), 18,
                 Theme.summaryBorder()));
+        exitRow.setElevation(dp(2));
         exitRow.setPadding(dp(16), dp(10), dp(8), dp(10));
         LinearLayout.LayoutParams lp = lp(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
+        lp.topMargin = dp(4);
         exitRow.setLayoutParams(lp);
         exitRow.addView(iconTile(IconView.GLOBE, TEAL, CARD2),
                 new LinearLayout.LayoutParams(dp(38), dp(38)));
@@ -1082,27 +1079,35 @@ public class MainActivity extends Activity {
      */
     private View speedRowView() {
         speedRow = row();
-        speedRow.setBackground(roundedBg(Theme.summaryBg(), 18,
-                Theme.summaryBorder()));
-        speedRow.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout.LayoutParams lp = lp(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(10);
+        lp.topMargin = dp(12);
         speedRow.setLayoutParams(lp);
-        speedRow.addView(speedCell(true),
-                new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        View divider = new View(this);
-        divider.setBackgroundColor(BORDER);
-        LinearLayout.LayoutParams dLp = lp(dp(1), dp(44));
-        dLp.setMargins(dp(12), 0, dp(12), 0);
-        speedRow.addView(divider, dLp);
-        speedRow.addView(speedCell(false),
-                new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        speedRow.setVisibility(View.GONE);
+        LinearLayout downCard = speedCard(true);
+        LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        dLp.setMarginEnd(dp(6));
+        speedRow.addView(downCard, dLp);
+        LinearLayout upCard = speedCard(false);
+        LinearLayout.LayoutParams uLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        uLp.setMarginStart(dp(6));
+        speedRow.addView(upCard, uLp);
         return speedRow;
+    }
+
+    /** One white download/upload card (v6.0 reference pair). */
+    private LinearLayout speedCard(boolean download) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setLayoutDirection(dir());
+        card.setBackground(roundedBg(Theme.summaryBg(), 18,
+                Theme.summaryBorder()));
+        card.setElevation(dp(2));
+        card.setPadding(dp(16), dp(12), dp(16), dp(12));
+        card.addView(speedCell(download));
+        return card;
     }
 
     private LinearLayout speedCell(boolean download) {
@@ -1116,17 +1121,17 @@ public class MainActivity extends Activity {
                         color),
                 new LinearLayout.LayoutParams(dp(17), dp(17)));
         TextView label = previewTv(download ? "دانلینک" : "آپلینک",
-                12, color, true);
+                12, MUTED, false);
         label.setPadding(0, 0, dp(6), 0);
         labelRow.addView(label);
         cell.addView(labelRow);
-        TextView val = previewTv("0 B/s", 20, TXT, true);
+        TextView val = previewTv("0 B/s", 18, TXT, true);
         val.setTextDirection(View.TEXT_DIRECTION_LTR);
         val.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
         LinearLayout.LayoutParams vLp = lp(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        vLp.topMargin = dp(4);
+        vLp.topMargin = dp(5);
         cell.addView(val, vLp);
         if (download) downRateTv = val; else upRateTv = val;
         return cell;
@@ -1206,7 +1211,7 @@ public class MainActivity extends Activity {
         firstRunCard.setPadding(dp(4), dp(14), dp(4), 0);
         TextView steps = previewTv(
                 "سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار "
-                + "۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر "
+                + "۲) دکمه‌ی دایره‌ای اتصال را بزن ۳) تمام؛ بهترین مسیر "
                 + "خودش انتخاب می‌شود.",
                 12, MUTED, false);
         steps.setLineSpacing(dp(4), 1f);
@@ -1222,25 +1227,36 @@ public class MainActivity extends Activity {
         LinearLayout summary = row();
         summary.setBackground(roundedBg(Theme.summaryBg(), 18,
                 Theme.summaryBorder()));
-        summary.setPadding(dp(20), dp(17), dp(20), dp(17));
+        summary.setElevation(dp(2));
+        summary.setPadding(dp(16), dp(13), dp(16), dp(13));
+        // Exit-country flag (globe until a tunnel verifies).
+        flagView = new UiViews.FlagView(this);
+        flagView.setCode(VpnEngineService.exitLoc);
+        LinearLayout.LayoutParams fLp = lp(dp(38), dp(38));
+        fLp.setMarginEnd(dp(12));
+        summary.addView(flagView, fLp);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setLayoutDirection(dir());
-        texts.addView(previewTv("موتور اتصال", 11, MUTED, false));
         summaryCurrentTv = previewTv(engineDisplay(engine()), 15,
                 TXT, true);
-        TextView current = summaryCurrentTv;
-        LinearLayout.LayoutParams cLp = lp(
+        texts.addView(summaryCurrentTv);
+        summarySubTv = previewTv("موتور اتصال", 11, MUTED, false);
+        LinearLayout.LayoutParams sLp = lp(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        cLp.topMargin = dp(7);
-        texts.addView(current, cLp);
+        sLp.topMargin = dp(3);
+        texts.addView(summarySubTv, sLp);
         summary.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView change = previewTv(I18n.t("تغییر موتور")
-                + (I18n.EN ? " ›" : " ‹"), 13,
+        TextView change = previewTv(I18n.t("تغییر موتور"), 13,
                 VIOLET, false);
         summary.addView(change);
+        IconView chev = new IconView(this, chevFwd(), FAINT);
+        LinearLayout.LayoutParams cLp = lp(dp(18), dp(18));
+        cLp.setMarginStart(dp(4));
+        summary.addView(chev, cLp);
+        summary.setContentDescription(I18n.t("تغییر موتور"));
         summary.setOnClickListener(v -> {
             resetDraftFromSaved();
             editorOpen = true;
@@ -1307,9 +1323,8 @@ public class MainActivity extends Activity {
         apply.setGravity(Gravity.CENTER);
         apply.setBackground(gradientBg(
                 GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{Color.parseColor("#A17AFF"),
-                        Color.parseColor("#7746E3")}, 16, 0));
-        apply.setElevation(dp(6));
+                new int[]{Theme.btnStart(), Theme.btnEnd()}, 16, 0));
+        apply.setElevation(dp(3));
         apply.setAlpha(applyEnabled ? 1f : 0.45f);
         String applyText = draftManual && applyEnabled
                 ? I18n.t("تأیید ") + engineDisplay(draftEngine)
@@ -1336,17 +1351,14 @@ public class MainActivity extends Activity {
         return editor;
     }
 
-    /** Smart / manual option card, exactly as preview .option. */
+    /** Smart / manual option card (white, navy when selected). */
     private View engineOption(final boolean manual) {
         boolean selected = draftManual == manual;
         LinearLayout opt = row();
         opt.setPadding(dp(13), dp(15), dp(13), dp(15));
         if (selected) {
-            opt.setBackground(gradientBg(
-                    GradientDrawable.Orientation.LEFT_RIGHT,
-                    new int[]{Color.parseColor("#1C7E4BDE"),
-                            Color.parseColor("#239157FF")}, 18,
-                    Color.parseColor("#809061FF")));
+            opt.setBackground(roundedBg(Theme.selected(), 18,
+                    Theme.violetDeep()));
         } else {
             opt.setBackground(roundedBg(Theme.optionBg(), 18,
                     Theme.optionBorder()));
@@ -1359,8 +1371,7 @@ public class MainActivity extends Activity {
 
         FrameLayout ico = new FrameLayout(this);
         ico.setBackground(roundedBg(selected
-                ? Color.parseColor("#279362FF")
-                : Theme.optionIconBg(), 14, 0));
+                ? Theme.accentSoft() : Theme.optionIconBg(), 14, 0));
         IconView icon = new IconView(this,
                 manual ? IconView.SLIDERS2 : IconView.BOLT_OUTLINE,
                 selected ? VIOLET : MUTED);
@@ -1381,8 +1392,7 @@ public class MainActivity extends Activity {
         if (!manual) {
             TextView badge = previewTv("پیشنهادی", 9,
                     VIOLET, false);
-            badge.setBackground(roundedBg(
-                    Color.parseColor("#1CA170FF"), 6, 0));
+            badge.setBackground(roundedBg(Theme.accentSoft(), 6, 0));
             badge.setPadding(dp(7), dp(4), dp(7), dp(4));
             LinearLayout.LayoutParams bLp = lp(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1451,7 +1461,7 @@ public class MainActivity extends Activity {
                 LinearLayout sub = new LinearLayout(this);
                 sub.setOrientation(LinearLayout.VERTICAL);
                 sub.setLayoutDirection(dir());
-                sub.setBackgroundColor(Color.parseColor("#098B5CF6"));
+                sub.setBackgroundColor(Theme.accentSoft());
                 sub.setPaddingRelative(dp(24), 0, 0, 0);
                 for (int i = 2; i < g.length; i++)
                     sub.addView(engineSubRow(g[i]));
@@ -1483,13 +1493,13 @@ public class MainActivity extends Activity {
         r.setMinimumHeight(dp(53));
         r.setPadding(dp(15), dp(13), dp(15), dp(13));
         if (active)
-            r.setBackgroundColor(Color.parseColor("#109365FF"));
+            r.setBackgroundColor(Theme.selected());
         TextView symbol = previewTv(g[1], 14,
                 VIOLET, true);
         symbol.setGravity(Gravity.CENTER);
         symbol.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         symbol.setTextDirection(View.TEXT_DIRECTION_LTR);
-        symbol.setBackground(roundedBg(Color.parseColor("#13A58AFF"), 10, 0));
+        symbol.setBackground(roundedBg(Theme.accentSoft(), 10, 0));
         LinearLayout.LayoutParams sLp = lp(dp(29), dp(29));
         sLp.setMarginEnd(dp(12));
         r.addView(symbol, sLp);
@@ -1536,7 +1546,7 @@ public class MainActivity extends Activity {
         r.setMinimumHeight(dp(45));
         r.setPadding(dp(15), dp(10), dp(15), dp(10));
         if (chosen)
-            r.setBackgroundColor(Color.parseColor("#109365FF"));
+            r.setBackgroundColor(Theme.selected());
         TextView name = previewTv(engineDisplay(key), 12,
                 chosen ? VIOLET : TXT, false);
         name.setTextDirection(View.TEXT_DIRECTION_LTR);
@@ -1737,7 +1747,22 @@ public class MainActivity extends Activity {
         }
         subtitleTv.setTextColor(subColor);
         subtitleTv.setTextSize(12);
-        statusTv.setTextSize(19);
+        statusTv.setTextSize(17);
+        // Top timer: connected duration, or connecting elapsed.
+        long timerSec = running ? elapsed
+                : connecting && VpnEngineService.scanStartedAt > 0
+                        ? (System.currentTimeMillis()
+                                - VpnEngineService.scanStartedAt) / 1000
+                        : 0;
+        setTextIfChanged(timerTv, faClock(Math.max(0, timerSec)));
+        if (flagView != null) flagView.setCode(
+                running ? VpnEngineService.exitLoc : "");
+        if (summarySubTv != null) {
+            setTextIfChanged(summarySubTv, running
+                    && !VpnEngineService.exitLoc.isEmpty()
+                    ? NetUtil.countryFa(VpnEngineService.exitLoc)
+                    : I18n.t("موتور اتصال"));
+        }
 
         // v5.0: a background subscription auto-update (after a
         // successful connection) rewrites Store profiles; pick
@@ -1748,13 +1773,12 @@ public class MainActivity extends Activity {
             profiles = Store.load(this);
         }
         if (speedRow != null) {
-            speedRow.setVisibility(running ? View.VISIBLE : View.GONE);
-            if (running) {
-                setTextIfChanged(downRateTv, rateText(
-                        VpnEngineService.downloadBytesPerSec()));
-                setTextIfChanged(upRateTv, rateText(
-                        VpnEngineService.uploadBytesPerSec()));
-            }
+            // Cards stay visible (reference layout); rates are an
+            // honest zero while no tunnel is up.
+            setTextIfChanged(downRateTv, rateText(running
+                    ? VpnEngineService.downloadBytesPerSec() : 0));
+            setTextIfChanged(upRateTv, rateText(running
+                    ? VpnEngineService.uploadBytesPerSec() : 0));
         }
         if (exitRow != null) {
             exitRow.setVisibility(running ? View.VISIBLE : View.GONE);
@@ -1987,7 +2011,8 @@ public class MainActivity extends Activity {
             totals.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             card.addView(totals);
             HistoryChartView chart = new HistoryChartView(this,
-                    ConnHistory.chartFractions(history, 14), VIOLET_DEEP);
+                    ConnHistory.chartFractions(history, 14),
+                    Theme.chartBar());
             chart.setContentDescription(I18n.t("نمودار مدت اتصال‌های اخیر"));
             LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(72));
@@ -2058,7 +2083,7 @@ public class MainActivity extends Activity {
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Theme.autoTop(autoSel),
                         Theme.autoBottom(autoSel)});
-        autoBg.setCornerRadius(dp(26));
+        autoBg.setCornerRadius(dp(18));
         autoBg.setStroke(Math.max(1, dp(1)),
                 autoSel ? VIOLET_DEEP : BORDER);
         auto.setBackground(autoBg);
@@ -2159,7 +2184,8 @@ public class MainActivity extends Activity {
 
         // Advanced settings row.
         LinearLayout adv = row();
-        adv.setBackground(glassBg(CARD, 26, BORDER));
+        adv.setBackground(roundedBg(CARD, 18, BORDER));
+        adv.setElevation(dp(2));
         adv.setPadding(dp(18), dp(16), dp(18), dp(16));
         LinearLayout.LayoutParams advLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2206,7 +2232,7 @@ public class MainActivity extends Activity {
         symbol.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
         symbol.setTextDirection(View.TEXT_DIRECTION_LTR);
         symbol.setBackground(roundedBg(
-                Color.parseColor("#13A58AFF"), 12, 0));
+                Theme.accentSoft(), 12, 0));
         LinearLayout.LayoutParams symLp = lp(dp(42), dp(42));
         symLp.setMarginEnd(dp(12));
         head.addView(symbol, symLp);
@@ -2422,6 +2448,7 @@ public class MainActivity extends Activity {
         input.setTextColor(TXT);
         input.setTextSize(13);
         input.setTextDirection(View.TEXT_DIRECTION_LTR);
+        styleInput(input);
         content.addView(input);
         final Dialog[] holder = new Dialog[1];
         LinearLayout save = primaryButton("ذخیره", -1);
@@ -2857,7 +2884,7 @@ public class MainActivity extends Activity {
         page.addView(themeLabel);
         LinearLayout themeGroup = card();
         themeGroup.setPadding(dp(10), dp(6), dp(10), dp(6));
-        String[][] themes = {{"dark", "تیره"}, {"light", "روشن"},
+        String[][] themes = {{"light", "روشن"}, {"dark", "تیره"},
                 {"amoled", "AMOLED (مشکی خالص)"}};
         for (String[] th : themes) {
             boolean selected = th[0].equals(Theme.mode);
@@ -2887,7 +2914,7 @@ public class MainActivity extends Activity {
         }
         page.addView(themeGroup);
 
-        // Accent colour (v4.9): swatch row, brand violet default.
+        // Accent colour (v4.9; v6.0 brand navy default).
         LinearLayout accentLabel = row();
         accentLabel.setPadding(dp(20), dp(14), dp(20), dp(6));
         accentLabel.addView(new IconView(this, IconView.LAYERS, VIOLET),
@@ -2900,7 +2927,7 @@ public class MainActivity extends Activity {
         accentCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout swatches = row();
         swatches.setGravity(Gravity.CENTER);
-        String[][] accents = {{"violet", "بنفش"}, {"teal", "سبزآبی"},
+        String[][] accents = {{"navy", "سرمه‌ای"}, {"teal", "سبزآبی"},
                 {"blue", "آبی"}, {"rose", "صورتی"}};
         for (String[] ac : accents) {
             boolean selected = ac[0].equals(Theme.accent);
@@ -3058,6 +3085,8 @@ public class MainActivity extends Activity {
 
         FrameLayout gaugeBox = new FrameLayout(this);
         gaugeBox.setLayoutDirection(dir());
+        gaugeBox.setBackground(roundedBg(CARD, 18, BORDER));
+        gaugeBox.setElevation(dp(2));
         gaugeView = new UiViews.GaugeView(this);
         if (lastDownMbps >= 0) gaugeView.setValue(lastDownMbps);
         gaugeBox.addView(gaugeView, match());
@@ -3090,7 +3119,7 @@ public class MainActivity extends Activity {
         gaugeBox.addView(gaugeCenter, gcLp);
         LinearLayout.LayoutParams gbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(330));
-        gbLp.setMargins(dp(16), dp(2), dp(16), dp(2));
+        gbLp.setMargins(dp(20), dp(6), dp(20), dp(6));
         page.addView(gaugeBox, gbLp);
 
         LinearLayout stats = card();
@@ -3511,9 +3540,17 @@ public class MainActivity extends Activity {
                 final String link = p.link;
                 boolean isSelected = link != null && link.equals(selectedLink);
                 LinearLayout c = card();
+                if (isSelected) {
+                    c.setBackground(roundedBg(Theme.selected(), 18,
+                            Theme.violetDeep()));
+                }
                 LinearLayout cell = row();
-                cell.addView(new UiViews.RadioView(this, isSelected),
-                        new LinearLayout.LayoutParams(dp(28), dp(28)));
+                UiViews.FlagView pf = new UiViews.FlagView(this);
+                pf.setCode("");
+                LinearLayout.LayoutParams pfLp =
+                        new LinearLayout.LayoutParams(dp(38), dp(38));
+                pfLp.setMarginEnd(dp(12));
+                cell.addView(pf, pfLp);
                 LinearLayout texts = new LinearLayout(this);
                 texts.setOrientation(LinearLayout.VERTICAL);
                 texts.setLayoutDirection(dir());
@@ -3533,6 +3570,8 @@ public class MainActivity extends Activity {
                 rows.add(pingTv2);
                 cell.addView(texts, new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                cell.addView(new UiViews.RadioView(this, isSelected),
+                        new LinearLayout.LayoutParams(dp(26), dp(26)));
                 c.addView(cell);
                 c.setContentDescription(p.name);
                 c.setOnClickListener(v -> {
@@ -3724,6 +3763,7 @@ public class MainActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT
                 | InputType.TYPE_TEXT_VARIATION_URI);
         if (existingUrl != null) input.setText(existingUrl);
+        styleInput(input);
         content.addView(input);
         final Dialog[] holder = new Dialog[1];
         LinearLayout save = primaryButton("ذخیره و به‌روزرسانی", -1);
@@ -3789,6 +3829,17 @@ public class MainActivity extends Activity {
                 : ping == -2 ? I18n.t("پاسخ نداد") : I18n.t("پینگ تست نشده");
     }
 
+    /** White/navy rounded input field for sheet dialogs (v6.0). */
+    private void styleInput(EditText input) {
+        input.setBackground(roundedBg(Theme.inputBg(), 14, BORDER));
+        input.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(12), 0, dp(4));
+        input.setLayoutParams(lp);
+    }
+
     // ---------- bottom-sheet dialogs ----------
 
     private Dialog showSheet(LinearLayout content) {
@@ -3800,7 +3851,7 @@ public class MainActivity extends Activity {
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{Theme.sheetTop(), Theme.sheetBottom()});
-        bg.setCornerRadii(new float[]{dp(30), dp(30), dp(30), dp(30), 0, 0, 0, 0});
+        bg.setCornerRadii(new float[]{dp(24), dp(24), dp(24), dp(24), 0, 0, 0, 0});
         bg.setStroke(Math.max(1, dp(1)), BORDER);
         sheet.setBackground(bg);
         sheet.setPadding(dp(22), dp(12), dp(22), dp(22));
@@ -3827,7 +3878,7 @@ public class MainActivity extends Activity {
             window.setGravity(Gravity.BOTTOM);
             window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.WRAP_CONTENT);
-            window.setDimAmount(0.72f);
+            window.setDimAmount(0.45f);
         }
         dialog.show();
         return dialog;
@@ -3869,7 +3920,7 @@ public class MainActivity extends Activity {
         inputBox.setLayoutDirection(dir());
         GradientDrawable inputBg = new GradientDrawable();
         inputBg.setColor(Theme.inputBg());
-        inputBg.setCornerRadius(dp(20));
+        inputBg.setCornerRadius(dp(14));
         inputBg.setStroke(Math.max(1, dp(1)), VIOLET_DEEP);
         inputBox.setBackground(inputBg);
         inputBox.setPadding(dp(16), dp(12), dp(16), dp(10));
@@ -4803,7 +4854,8 @@ public class MainActivity extends Activity {
 
     // ---------- custom views ----------
 
-    /** Deep-violet page backdrop with a soft violet glow up top. */
+    /** Soft gray-blue page backdrop (deep navy on dark) with a
+     *  pale disc glow up top. */
     static class BgView extends View {
         BgView(Context ctx) { super(ctx); }
 
@@ -4817,9 +4869,11 @@ public class MainActivity extends Activity {
             canvas.drawRect(0, 0, w, h, bgPaint);
             Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
             float cx = w / 2f, cy = h * 0.10f, r = w * 0.85f;
+            int glowCol = Theme.accentSoft();
             glow.setShader(new RadialGradient(cx, cy, r,
-                    Color.parseColor("#2E8B5CF6"), Color.TRANSPARENT,
-                    Shader.TileMode.CLAMP));
+                    Color.argb(90, Color.red(glowCol),
+                            Color.green(glowCol), Color.blue(glowCol)),
+                    Color.TRANSPARENT, Shader.TileMode.CLAMP));
             canvas.drawCircle(cx, cy, r, glow);
         }
     }
@@ -4844,7 +4898,8 @@ public class MainActivity extends Activity {
             paint.setColor(Theme.divider());
             canvas.drawRoundRect(0, 0, w, h, h / 2f, h / 2f, paint);
             paint.setShader(new LinearGradient(w * (1 - frac), 0, w, 0,
-                    BLUE, Theme.pick(0xFFBFE3FF, 0xFF55B8FF), Shader.TileMode.CLAMP));
+                    Theme.gaugeArc(), Theme.gaugeArcEnd(),
+                    Shader.TileMode.CLAMP));
             canvas.drawRoundRect(w * (1 - frac), 0, w, h, h / 2f, h / 2f, paint);
             paint.setShader(null);
         }
@@ -4876,14 +4931,14 @@ public class MainActivity extends Activity {
                 float bh = Math.max(4f, (h - 10f) * fracs[i]);
                 float x = slot * i + (slot - barW) / 2f;
                 boolean last = i == fracs.length - 1;
-                paint.setShader(new LinearGradient(0, h - bh, 0, h,
-                        last ? Theme.teal() : color,
-                        Color.argb(90, Color.red(color),
-                                Color.green(color), Color.blue(color)),
-                        Shader.TileMode.CLAMP));
-                canvas.drawRoundRect(x, h - bh, x + barW, h - 3f,
-                        barW / 2f, barW / 2f, paint);
+                // Navy bars with pale gray-blue alternates; the
+                // newest session is teal.
                 paint.setShader(null);
+                paint.setColor(last ? Theme.teal()
+                        : i % 2 == 0 ? color : Theme.chartBarAlt());
+                float rad = Math.min(barW / 2f, 5f);
+                canvas.drawRoundRect(x, h - bh, x + barW, h - 3f,
+                        rad, rad, paint);
             }
         }
     }

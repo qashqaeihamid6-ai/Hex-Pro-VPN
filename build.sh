@@ -19,7 +19,7 @@
 #   SKIP_TESTS   (set to 1 to skip the JVM tests; not recommended)
 #   XRAY_DIR     (default: ../vpn-app-xray/xray)
 #   KEYSTORE     (default: build.keystore)
-#   OUTPUT_APK   (default: ~/workspace/your_files/HamidVPN-Pro-v5.2.apk)
+#   OUTPUT_APK   (default: ~/workspace/your_files/HamidVPN-Pro-v6.0.apk)
 set -e
 cd "$(dirname "$0")"
 
@@ -43,7 +43,7 @@ fi
 TARGET_SDK="${TARGET_SDK:-34}"
 XRAY="${XRAY_DIR:-${XRAY:-$PWD/../vpn-app-xray/xray}}"
 KEYSTORE="${KEYSTORE:-build.keystore}"
-OUTPUT_APK="${OUTPUT_APK:-$HOME/workspace/your_files/HamidVPN-Pro-v5.2.apk}"
+OUTPUT_APK="${OUTPUT_APK:-$HOME/workspace/your_files/HamidVPN-Pro-v6.0.apk}"
 
 # v4.5: JVM tests run BEFORE the APK build (and before the
 # keystore check, so tests never need the signing password).

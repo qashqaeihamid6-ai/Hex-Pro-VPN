@@ -80,8 +80,12 @@ public class HexWidgetProvider extends AppWidgetProvider {
         }
         v.setTextViewText(id(ctx, "id", "widget_state"), state);
         v.setTextViewText(id(ctx, "id", "widget_sub"), sub);
-        v.setTextColor(id(ctx, "id", "widget_state"), verified ? 0xFF35E9BB
-                : (running || connecting) ? 0xFF55B8FF : 0xFFF5F4FF);
+        // v6.0 white widget card: navy text, teal verified,
+        // blue connecting (matches the in-app power ring).
+        v.setTextColor(id(ctx, "id", "widget_state"), verified ? 0xFF0B7A63
+                : (running || connecting) ? 0xFF1763A6 : Theme.NAVY);
+        v.setTextColor(id(ctx, "id", "widget_power"), verified ? 0xFF0B7A63
+                : (running || connecting) ? 0xFF1763A6 : Theme.NAVY);
         v.setContentDescription(id(ctx, "id", "widget_root"),
                 "Hex Pro VPN — " + state);
 

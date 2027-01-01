@@ -86,7 +86,7 @@ public final class I18n {
         EN_TABLE.put("بستن و چسباندن توکن در تب فایرفاکس", "Close and paste token in Firefox tab");
         EN_TABLE.put("مرورگری روی گوشی پیدا نشد", "No browser found on this phone");
         EN_TABLE.put("ورود با گوگل ممکن است توسط گوگل داخل اپ مسدود شود؛ اگر نشد با ایمیل و رمز موزیلا وارد شو.", "Google may block Google sign-in inside the app; if it does, sign in with your Mozilla email and password.");
-        EN_TABLE.put("سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود.", "Three steps to connect: 1) keep Smart choice 2) tap the hexagon button 3) done; the best path is picked for you.");
+        EN_TABLE.put("سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی دایره‌ای اتصال را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود.", "Three steps to connect: 1) keep Smart choice 2) tap the round connect button 3) done; the best path is picked for you.");
         EN_TABLE.put("SNI ذخیره‌شده‌ی این شبکه بدون پروب دوباره استفاده شد: ", "Saved SNI for this network reused without re-probing: ");
         EN_TABLE.put("خروج از حساب موزیلا", "Sign out of Mozilla account");
         EN_TABLE.put("از حساب موزیلا خارج شدی", "Signed out of Mozilla account");
@@ -621,7 +621,7 @@ public final class I18n {
         EN_TABLE.put("فهرست کامل، به ترتیب خود هسته", "The full list, in the core's own order");
         EN_TABLE.put("AMOLED (مشکی خالص)", "AMOLED (true black)");
         EN_TABLE.put("رنگ تأکیدی", "Accent colour");
-        EN_TABLE.put("بنفش", "Violet");
+        EN_TABLE.put("سرمه‌ای", "Navy");
         EN_TABLE.put("سبزآبی", "Teal");
         EN_TABLE.put("آبی", "Blue");
         EN_TABLE.put("صورتی", "Rose");
@@ -668,5 +668,7 @@ public final class I18n {
         EN_TABLE.put("فقط لینک HTTPS پذیرفته می‌شود.", "Only HTTPS links are accepted.");
         EN_TABLE.put("ذخیره و به‌روزرسانی", "Save and update");
         EN_TABLE.put("حذف این اشتراک", "Remove this subscription");
+        // v6.0 navy redesign: home timer.
+        EN_TABLE.put("زمان اتصال", "Connection time");
     }
 }

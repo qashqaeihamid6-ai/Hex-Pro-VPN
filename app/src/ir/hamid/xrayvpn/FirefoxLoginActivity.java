@@ -406,11 +406,11 @@ public class FirefoxLoginActivity extends Activity {
         super.onDestroy();
     }
 
-    private TextView label(String fa, int sp, String color, boolean bold) {
+    private TextView label(String fa, int sp, int color, boolean bold) {
         TextView t = new TextView(this);
         t.setText(I18n.t(fa));
         t.setTextSize(sp);
-        t.setTextColor(Color.parseColor(color));
+        t.setTextColor(color);
         if (bold) t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         t.setLayoutDirection(I18n.EN
                 ? View.LAYOUT_DIRECTION_LTR : View.LAYOUT_DIRECTION_RTL);
@@ -418,14 +418,13 @@ public class FirefoxLoginActivity extends Activity {
     }
 
     private TextView action(String fa, boolean primary, View.OnClickListener cb) {
-        TextView t = label(fa, 14, primary ? "#FFFFFF" : "#B99AFF", true);
+        TextView t = label(fa, 14, primary ? Color.WHITE : Theme.violet(), true);
         t.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable bg =
                 new android.graphics.drawable.GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        bg.setColor(Color.parseColor(primary ? "#7746E3" : "#1B1B2D"));
-        if (!primary) bg.setStroke(Math.max(1, dp(1)),
-                Color.parseColor("#409061FF"));
+        bg.setCornerRadius(dp(16));
+        bg.setColor(primary ? Theme.violetDeep() : Theme.card());
+        if (!primary) bg.setStroke(Math.max(1, dp(1)), Theme.border());
         t.setBackground(bg);
         t.setPadding(dp(14), dp(13), dp(14), dp(13));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -448,21 +447,21 @@ public class FirefoxLoginActivity extends Activity {
                 new android.graphics.drawable.GradientDrawable(
                         android.graphics.drawable.GradientDrawable
                                 .Orientation.TL_BR,
-                        new int[]{Color.parseColor("#1B1B2D"),
-                                Color.parseColor("#10111E")});
+                        new int[]{Theme.sheetTop(),
+                                Theme.sheetBottom()});
         bg.setCornerRadii(new float[]{dp(24), dp(24), dp(24), dp(24),
                 0, 0, 0, 0});
-        bg.setStroke(Math.max(1, dp(1)), Color.parseColor("#20FFFFFF"));
+        bg.setStroke(Math.max(1, dp(1)), Theme.border());
         box.setBackground(bg);
         box.addView(label("گوگل ورود داخل اپ را مسدود کرد", 16,
-                "#F5F5FA", true));
+                Theme.txt(), true));
         TextView body = label(
                 "گوگل طبق سیاست امنیتی‌اش اجازه‌ی ورود با حساب گوگل "
                 + "داخل مرورگر داخلی اپ‌ها را نمی‌دهد. دو راه داری: "
                 + "با ایمیل و رمز موزیلا همین‌جا وارد شو، یا ورود "
                 + "موزیلا را در مرورگر گوشی باز کن و بعد توکن نشست را "
                 + "در تب فایرفاکس بچسبان (پیشرفته).",
-                13, "#989DB5", false);
+                13, Theme.muted(), false);
         body.setLineSpacing(dp(4), 1f);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

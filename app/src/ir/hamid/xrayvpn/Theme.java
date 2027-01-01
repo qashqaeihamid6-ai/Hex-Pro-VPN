@@ -4,14 +4,15 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * v4.6 light/dark palette; v4.9 adds AMOLED (true-black surfaces
- * for OLED battery saving) and an accent choice
- * (violet/teal/blue/rose). Dark is the default (the original
- * violet-glass design); light keeps the brand accents on a
- * near-white background. v5.0: the home hero (mountains + power
- * button) follows the theme too — light hero on light theme (the
- * owner asked for the mountain view light-coloured there), dark
- * hero on dark/AMOLED. Hero text uses hero*() below.
+ * v6.0 clean navy redesign (owner reference: a light VPN UI kit —
+ * style/ideas only, own implementation, no copied assets).
+ * Light is the new default: soft gray-blue background, white
+ * cards, deep navy primary {@code #1B2A4A}. Dark and AMOLED stay
+ * as navy-adapted variants for users who picked them (a stored
+ * mode/accent choice is always respected; only a fresh install
+ * with no stored choice lands on light + navy). Accent choices
+ * stay (navy/teal/blue/rose); the old stored "violet" accent
+ * migrates to "navy".
  *
  * All colors are raw ARGB int literals, never Color.parseColor:
  * JVM tests compile pure classes against android.jar stubs whose
@@ -19,23 +20,27 @@ import android.content.SharedPreferences;
  * Mode/accent are set once per process start (App/MainActivity
  * via {@link #init}) and flipped by the settings pickers, which
  * persist in hamid_xray prefs and recreate the activity, so every
- * view is rebuilt with the new palette. The v4.6 boolean
- * light_theme is migrated to theme_mode on first read.
+ * view is rebuilt with the new palette.
  */
 public final class Theme {
 
-    /** True when the light theme is active. Dark by default. */
-    public static volatile boolean light = false;
+    /** Brand primary: deep navy. */
+    public static final int NAVY = 0xFF1B2A4A;
+    /** Soft gray-blue page background (light theme). */
+    public static final int LIGHT_BG = 0xFFEEF1F7;
+
+    /** True when the light theme is active. Light by default (v6.0). */
+    public static volatile boolean light = true;
     /** True when the AMOLED (true-black) theme is active. */
     public static volatile boolean amoled = false;
-    /** Active mode: "dark" | "light" | "amoled". */
-    public static volatile String mode = "dark";
-    /** Active accent: "violet" | "teal" | "blue" | "rose". */
-    public static volatile String accent = "violet";
+    /** Active mode: "light" | "dark" | "amoled". */
+    public static volatile String mode = "light";
+    /** Active accent: "navy" | "teal" | "blue" | "rose". */
+    public static volatile String accent = "navy";
 
-    public static final String[] MODES = {"dark", "light", "amoled"};
+    public static final String[] MODES = {"light", "dark", "amoled"};
     public static final String[] ACCENTS =
-            {"violet", "teal", "blue", "rose"};
+            {"navy", "teal", "blue", "rose"};
 
     private Theme() {}
 
@@ -51,14 +56,17 @@ public final class Theme {
         if (m != null) {
             for (String v : MODES) if (v.equals(m.trim())) return v;
         }
-        return "dark";
+        return "light";
     }
 
     public static String normalizeAccent(String a) {
         if (a != null) {
-            for (String v : ACCENTS) if (v.equals(a.trim())) return v;
+            String v = a.trim();
+            // v6.0: the old violet brand accent became navy.
+            if ("violet".equals(v)) return "navy";
+            for (String x : ACCENTS) if (x.equals(v)) return x;
         }
-        return "violet";
+        return "navy";
     }
 
     private static void applyMode(String m) {
@@ -67,17 +75,23 @@ public final class Theme {
         amoled = "amoled".equals(mode);
     }
 
-    /** Read the persisted choice (canonical hamid_xray prefs). */
+    /** Read the persisted choice (canonical hamid_xray prefs).
+     *  No stored choice at all -> light (v6.0 default); an
+     *  explicit stored dark/AMOLED choice is kept as-is. */
     public static void init(Context ctx) {
         SharedPreferences prefs =
                 ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-        String m = prefs.getString(KEY_MODE, null);
-        if (m == null) {
+        String m;
+        if (prefs.contains(KEY_MODE)) {
+            m = prefs.getString(KEY_MODE, "light");
+        } else if (prefs.contains(KEY)) {
             // v4.6 migration: boolean light_theme -> theme_mode.
-            m = prefs.getBoolean(KEY, false) ? "light" : "dark";
+            m = prefs.getBoolean(KEY, true) ? "light" : "dark";
+        } else {
+            m = "light";
         }
         applyMode(m);
-        accent = normalizeAccent(prefs.getString(KEY_ACCENT, "violet"));
+        accent = normalizeAccent(prefs.getString(KEY_ACCENT, "navy"));
     }
 
     /** Persist + apply a new mode; caller recreates the UI. */
@@ -116,22 +130,22 @@ public final class Theme {
     }
 
     // ---- accent palette ----
-    // {dark/amoled text accent, light text accent, deep (fills),
-    //  gradient start, gradient end, hero brand accent}
+    // {dark/amoled text accent, light text accent, deep (fills,
+    // white text on top), gradient start, gradient end, hero brand}
     private static int[] accentRow() {
         switch (accent) {
             case "teal":
-                return new int[]{0xFF35E9BB, 0xFF0B7A63, 0xFF12B981,
-                        0xFF5FF2CF, 0xFF0E9F7A, 0xFF35E9BB};
+                return new int[]{0xFF35E9BB, 0xFF0B7A63, 0xFF0B7A63,
+                        0xFF12B981, 0xFF0B7A63, 0xFF35E9BB};
             case "blue":
-                return new int[]{0xFF7CC7FF, 0xFF0B6FA8, 0xFF2E9BFF,
-                        0xFF9BD8FF, 0xFF1B7FD4, 0xFF7CC7FF};
+                return new int[]{0xFF7CC7FF, 0xFF1763A6, 0xFF1763A6,
+                        0xFF2E8FD4, 0xFF1763A6, 0xFF7CC7FF};
             case "rose":
-                return new int[]{0xFFFF9DB8, 0xFFC2255C, 0xFFFF5C8A,
-                        0xFFFFB3C8, 0xFFE83E6B, 0xFFFF9DB8};
-            default: // violet (brand)
-                return new int[]{0xFFB99AFF, 0xFF6D3BD1, 0xFF9061FF,
-                        0xFFC4A8FF, 0xFF9061FF, 0xFFB79AFF};
+                return new int[]{0xFFFF9DB8, 0xFFC2255C, 0xFFC2255C,
+                        0xFFE83E6B, 0xFFC2255C, 0xFFFF9DB8};
+            default: // navy (brand primary #1B2A4A)
+                return new int[]{0xFFA8C0EA, NAVY, NAVY,
+                        0xFF33507F, NAVY, 0xFFA8C0EA};
         }
     }
 
@@ -144,7 +158,7 @@ public final class Theme {
         return c;
     }
 
-    /** Brand "VPN" text colour on the hero (theme-aware, v5.0). */
+    /** Brand "VPN" text colour on the home header (theme-aware). */
     public static int heroAccent() {
         return light ? accentRow()[1] : accentRow()[5];
     }
@@ -172,71 +186,105 @@ public final class Theme {
     }
 
     // ---- core surfaces / text ----
-    public static int bg()      { return pick3(0xFF080A14, 0xFFF4F5FB, 0xFF000000); }
-    public static int bgTop()   { return pick3(0xFF150C2B, 0xFFE9E7FA, 0xFF000000); }
-    public static int card()    { return pick3(0xFF141625, 0xFFFFFFFF, 0xFF0A0A12); }
-    public static int card2()   { return pick3(0xFF1B1E33, 0xFFECEAF8, 0xFF12121E); }
-    public static int border()  { return pick3(0xFF2A2E4A, 0xFFD8D9EA, 0xFF23233A); }
-    public static int divider() { return pick3(0xFF2A2050, 0xFFE2E0F0, 0xFF1C1C30); }
-    public static int txt()     { return pick(0xFFF5F5FA, 0xFF141625); }
-    public static int muted()   { return pick(0xFF989DB5, 0xFF5A5F7A); }
-    public static int faint()   { return pick(0xFF6E7390, 0xFF6B708C); }
+    // Light: gray-blue page, white cards. Dark: deep navy page
+    // and navy cards. AMOLED: true black with navy-tinted cards.
+    public static int bg()      { return pick3(0xFF0C1424, LIGHT_BG, 0xFF000000); }
+    public static int bgTop()   { return pick3(0xFF12203C, 0xFFE2E9F4, 0xFF000000); }
+    public static int card()    { return pick3(0xFF16233C, 0xFFFFFFFF, 0xFF0A0F1A); }
+    public static int card2()   { return pick3(0xFF1D2D4B, 0xFFE8EDF6, 0xFF101A2C); }
+    public static int border()  { return pick3(0xFF2A3D61, 0xFFD9E0EE, 0xFF1E2C47); }
+    public static int divider() { return pick3(0xFF223354, 0xFFE4E9F3, 0xFF16233C); }
+    public static int txt()     { return pick(0xFFF2F5FB, NAVY); }
+    public static int muted()   { return pick(0xFFA9B7CF, 0xFF55657F); }
+    public static int faint()   { return pick(0xFF8496B5, 0xFF667791); }
 
     // ---- brand accents (darker in light for text contrast) ----
+    /** Accent text colour. Named violet() before v6.0; kept as
+     *  the call-site name, now navy by default. */
     public static int violet()     { return pick(accentRow()[0], accentRow()[1]); }
-    public static int violetDeep() { return pick(accentRow()[2], accentRow()[2]); }
+    /** Accent fill colour (white text sits on it). */
+    public static int violetDeep() { return accentRow()[2]; }
+    /** Primary navy, lifted on dark so it stays visible. */
+    public static int primary()    { return pick(0xFF33507F, NAVY); }
     public static int teal()       { return pick(0xFF35E9BB, 0xFF0B7A63); }
-    public static int blue()       { return pick(0xFF55B8FF, 0xFF0B6FA8); }
+    public static int blue()       { return pick(0xFF55B8FF, 0xFF1763A6); }
     public static int btnStart()   { return pick(accentRow()[3], accentRow()[2]); }
     public static int btnEnd()     { return pick(accentRow()[4], accentRow()[1]); }
+    /** Soft accent wash behind selected rows / icon tiles. */
+    public static int accentSoft() { return pick(0xFF1D2D4B, 0xFFE1E8F5); }
+
+    // ---- circular power button (v6.0) ----
+    // state: 0 off, 1 connecting, 2 on (UiViews.STATE_*).
+    /** Thick ring colour: navy idle, blue connecting, teal on. */
+    public static int powerRing(int state) {
+        switch (state) {
+            case 2: return pick(0xFF12B981, 0xFF0B7A63);
+            case 1: return pick(0xFF55B8FF, 0xFF2E8FD4);
+            default: return pick(0xFF4A6FA5, NAVY);
+        }
+    }
+    /** Inner face of the power circle. */
+    public static int powerFace()  { return pick3(0xFF16233C, 0xFFFFFFFF, 0xFF0A0F1A); }
+    /** Power glyph colour (matches the ring family). */
+    public static int powerGlyph(int state) {
+        switch (state) {
+            case 2: return pick(0xFF35E9BB, 0xFF0B7A63);
+            case 1: return pick(0xFF7CC7FF, 0xFF1763A6);
+            default: return pick(0xFFA8C0EA, NAVY);
+        }
+    }
+    /** Pale track behind the connecting progress arc. */
+    public static int powerTrack() { return pick(0xFF223354, 0xFFD9E0EE); }
+    /** Soft halo disc behind the power circle. */
+    public static int powerHalo()  { return pick(0xFF12203C, 0xFFDCE5F2); }
 
     // ---- selection / inputs / sheets / nav ----
-    public static int selected()  { return pick(0xFF2A1E52, 0xFFE7DEFF); }
-    public static int inputBg()   { return pick3(0xFF0E0920, 0xFFF4F5FB, 0xFF000000); }
-    public static int navBg()     { return pick3(0xE6141625, 0xF2FFFFFF, 0xF2000000); }
-    public static int sheetTop()  { return pick3(0xFF221842, 0xFFFFFFFF, 0xFF0D0D18); }
-    public static int sheetBottom() { return pick3(0xFF120B26, 0xFFF4F5FB, 0xFF000000); }
-    public static int sheetHandle() { return pick(0xFF4A3E73, 0xFFC9C6E0); }
+    public static int selected()  { return pick(0xFF22365C, 0xFFE1E8F5); }
+    public static int inputBg()   { return pick3(0xFF0C1424, 0xFFFFFFFF, 0xFF000000); }
+    public static int navBg()     { return pick3(0xF216233C, 0xF2FFFFFF, 0xF2000000); }
+    public static int sheetTop()  { return pick3(0xFF16233C, 0xFFFFFFFF, 0xFF0A0F1A); }
+    public static int sheetBottom() { return pick3(0xFF0C1424, 0xFFEEF1F7, 0xFF000000); }
+    public static int sheetHandle() { return pick(0xFF2A3D61, 0xFFC3CEE0); }
     /** Highlighted feature card (guide quick-start, diagnostics). */
-    public static int featureTop()    { return pick(0xFF3D2A75, 0xFFDCD0FF); }
-    public static int featureBottom() { return pick(0xFF1B1E33, 0xFFEFE9FF); }
-    public static int featureTile()   { return pick(0xFF17102E, 0xFFFFFFFF); }
-    public static int numBg()         { return pick(0xFF3A2A6E, 0xFFDCD0FF); }
+    public static int featureTop()    { return pick(0xFF22365C, 0xFFDCE5F2); }
+    public static int featureBottom() { return pick(0xFF16233C, 0xFFFFFFFF); }
+    public static int featureTile()   { return pick(0xFF0C1424, 0xFFFFFFFF); }
+    public static int numBg()         { return pick(0xFF22365C, 0xFFDCE5F2); }
     /** Engines-tab "smart choice" card gradient. */
     public static int autoTop(boolean sel) {
-        return sel ? pick(0xFF3D2A75, 0xFFDCD0FF)
-                : pick(0xFF241A47, 0xFFFFFFFF);
+        return sel ? pick(0xFF22365C, 0xFFDCE5F2)
+                : pick(0xFF1D2D4B, 0xFFFFFFFF);
     }
     public static int autoBottom(boolean sel) {
-        return sel ? pick(0xFF241A47, 0xFFEFE9FF)
-                : pick(0xFF141625, 0xFFF1EFFF);
+        return sel ? pick(0xFF16233C, 0xFFFFFFFF)
+                : pick(0xFF16233C, 0xFFF4F7FC);
     }
 
-    // ---- home sheet (below the always-dark hero) ----
-    public static int homeSheetTop()    { return pick3(0xFF1B1B2D, 0xFFFFFFFF, 0xFF0A0A12); }
-    public static int homeSheetBottom() { return pick3(0xFF10111E, 0xFFF4F5FB, 0xFF000000); }
-    public static int homeSheetBorder() { return pick(0x20FFFFFF, 0xFFD8D9EA); }
-    public static int homeHandle()      { return pick(0xFF48485C, 0xFFC9C6E0); }
-    public static int homeBar()         { return pick(0x50FFFFFF, 0x33141625); }
-    public static int summaryBg()       { return pick3(0xFF191A2B, 0xFFFFFFFF, 0xFF0D0D18); }
-    public static int summaryBorder()   { return pick(0x14FFFFFF, 0xFFD8D9EA); }
-    public static int optionBg()        { return pick(0x03FFFFFF, 0xFFFFFFFF); }
-    public static int optionBorder()    { return pick(0x10FFFFFF, 0xFFD8D9EA); }
-    public static int optionIconBg()    { return pick(0x08FFFFFF, 0xFFECEAF8); }
-    public static int groupBg()         { return pick3(0x800D0E19, 0xFFFFFFFF, 0xFF050508); }
-    public static int groupBorder()     { return pick(0x0DFFFFFF, 0xFFD8D9EA); }
-    public static int rowDivider()      { return pick(0x0BFFFFFF, 0xFFE2E0F0); }
+    // ---- home cards (below the timer / power circle) ----
+    public static int homeSheetTop()    { return pick3(0xFF16233C, 0xFFFFFFFF, 0xFF0A0F1A); }
+    public static int homeSheetBottom() { return pick3(0xFF0C1424, 0xFFEEF1F7, 0xFF000000); }
+    public static int homeSheetBorder() { return pick(0xFF2A3D61, 0xFFD9E0EE); }
+    public static int homeHandle()      { return pick(0xFF2A3D61, 0xFFC3CEE0); }
+    public static int homeBar()         { return pick(0xFF2A3D61, 0xFFC3CEE0); }
+    public static int summaryBg()       { return pick3(0xFF16233C, 0xFFFFFFFF, 0xFF0A0F1A); }
+    public static int summaryBorder()   { return pick(0xFF2A3D61, 0xFFD9E0EE); }
+    public static int optionBg()        { return pick(0xFF16233C, 0xFFFFFFFF); }
+    public static int optionBorder()    { return pick(0xFF2A3D61, 0xFFD9E0EE); }
+    public static int optionIconBg()    { return pick(0xFF1D2D4B, 0xFFE8EDF6); }
+    public static int groupBg()         { return pick3(0xFF16233C, 0xFFFFFFFF, 0xFF0A0F1A); }
+    public static int groupBorder()     { return pick(0xFF2A3D61, 0xFFD9E0EE); }
+    public static int rowDivider()      { return pick(0xFF223354, 0xFFE4E9F3); }
 
     // ---- status / danger ----
     public static int danger()       { return pick(0xFFFF9D9D, 0xFFC62845); }
     public static int dangerBody()   { return pick(0xFFFFB3C0, 0xFFA61E38); }
     public static int dangerBg()     { return pick(0xFF2A1218, 0xFFFDECEF); }
     public static int dangerBorder() { return pick(0xFF8A2B3D, 0xFFF0B7C2); }
-    public static int logTxt()       { return pick(0xFFD9D2F2, 0xFF2A2E4A); }
-    public static int pillBg()       { return pick(0xCC141625, 0xE6FFFFFF); }
+    public static int logTxt()       { return pick(0xFFD5DEEE, 0xFF24365E); }
+    public static int pillBg()       { return pick(0xCC16233C, 0xE6FFFFFF); }
 
     // ---- ping pills (Firefox countries) ----
-    public static int pillNeutralBg() { return pick(0xFF23263D, 0xFFECEAF8); }
+    public static int pillNeutralBg() { return pick(0xFF1D2D4B, 0xFFE8EDF6); }
     public static int pillGoodBg()    { return pick(0xFF0E3A2E, 0xFFD9F5EA); }
     public static int pillGoodFg()    { return pick(0xFF35E9BB, 0xFF0B7A63); }
     public static int pillWarnBg()    { return pick(0xFF3D2E10, 0xFFFFF1D6); }
@@ -244,23 +292,23 @@ public final class Theme {
     public static int pillBadBg()     { return pick(0xFF3D1620, 0xFFFDE3E8); }
     public static int pillBadFg()     { return pick(0xFFFF647C, 0xFFC62845); }
 
-    // ---- gauge / radio (UiViews) ----
-    public static int gaugeTrack() { return pick(0xFF241B3D, 0xFFE2E0F0); }
-    public static int gaugeTick()  { return pick(0xFF8B7FB8, 0xFF7A7F99); }
-    public static int gaugeLabel() { return pick(0xFFA79FC0, 0xFF5A5F7A); }
-    public static int gaugeMinor() { return pick(0xFF4A3E73, 0xFFC9C6E0); }
-    public static int radioRing()  { return pick(0xFF55566A, 0xFF9AA0B8); }
+    // ---- gauge / radio / history chart (UiViews, MainActivity) ----
+    public static int gaugeTrack() { return pick(0xFF223354, 0xFFD9E0EE); }
+    public static int gaugeTick()  { return pick(0xFF8496B5, 0xFF7C8AA5); }
+    public static int gaugeLabel() { return pick(0xFFA9B7CF, 0xFF55657F); }
+    public static int gaugeMinor() { return pick(0xFF2A3D61, 0xFFC3CEE0); }
+    /** Thick navy speed-gauge arc (v6.0 reference style). */
+    public static int gaugeArc()   { return pick(0xFF4A6FA5, NAVY); }
+    public static int gaugeArcEnd() { return pick(0xFF55B8FF, 0xFF2E8FD4); }
+    public static int radioRing()  { return pick(0xFF4A5A78, 0xFF9AA9C2); }
+    /** History bar chart: navy bars, pale gray-blue alternates. */
+    public static int chartBar()    { return pick(0xFF4A6FA5, NAVY); }
+    public static int chartBarAlt() { return pick(0xFF2A3D61, 0xFFB9C6DC); }
 
-    // ---- home hero (v5.0: light hero on light theme) ----
-    public static int heroTxt()    { return pick(0xFFF5F4FF, 0xFF1B1430); }
-    public static int heroMuted()  { return pick(0xFFAAA5C4, 0xFF5A5480); }
-    public static int heroViolet() { return pick(0xFFB79AFF, 0xFF6D3BD1); }
+    // ---- home header text (v6.0: navy on light, pale on dark) ----
+    public static int heroTxt()    { return pick(0xFFF2F5FB, NAVY); }
+    public static int heroMuted()  { return pick(0xFFA9B7CF, 0xFF55657F); }
+    public static int heroViolet() { return pick(0xFFA8C0EA, NAVY); }
     public static int heroTeal()   { return pick(0xFF35E9BB, 0xFF0B7A63); }
-    public static int heroBlue()   { return pick(0xFF55B8FF, 0xFF0B6FA8); }
-    // Legacy fixed constants (dark-hero values) for any old caller.
-    public static final int HERO_TXT = 0xFFF5F4FF;
-    public static final int HERO_MUTED = 0xFFAAA5C4;
-    public static final int HERO_VIOLET = 0xFFB79AFF;
-    public static final int HERO_TEAL = 0xFF35E9BB;
-    public static final int HERO_BLUE = 0xFF55B8FF;
+    public static int heroBlue()   { return pick(0xFF55B8FF, 0xFF1763A6); }
 }

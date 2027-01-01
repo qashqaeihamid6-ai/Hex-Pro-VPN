@@ -418,7 +418,7 @@ public class TestMain {
             && I18n.has("باز کردن ورود موزیلا در مرورگر گوشی")
             && I18n.has("برگشت به ورود با ایمیل همین‌جا"));
         check("v43 i18n three steps", I18n.has(
-            "سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی شش‌ضلعی را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود."));
+            "سه قدم تا اتصال: ۱) انتخاب هوشمند را نگه دار ۲) دکمه‌ی دایره‌ای اتصال را بزن ۳) تمام؛ بهترین مسیر خودش انتخاب می‌شود."));
         // v4.4 Mozilla sign-in routing (region gate fix)
         check("v44 route proxied when engine up",
             FirefoxLoginRoute.decide(true,true,true)==FirefoxLoginRoute.PROXIED);
@@ -674,10 +674,18 @@ public class TestMain {
             && WarpFast.h2BackoffMs(2)==10000 && WarpFast.h2BackoffMs(5)>=600000);
         check("v46 peer-first auto short", !ScanPlan.peerFirstStages("masque", null, null, java.util.Arrays.asList("h2","h3"), true).isEmpty()
             && ScanPlan.peerFirstStages("masque", null, null, java.util.Arrays.asList("h2","h3"), true).get(0).timeoutMs<=8000);
-        check("v46 theme dark default", !Theme.isLight() && Theme.bg()==0xFF080A14);
-        Theme.light=true;
-        check("v46 theme light palette", Theme.bg()==0xFFF4F5FB && Theme.txt()==0xFF141625);
-        Theme.light=false;
+        // v6.0: light navy is the default palette.
+        Theme.light=true; Theme.mode="light"; Theme.amoled=false;
+        Theme.accent="navy";
+        check("v60 theme light default palette",
+            Theme.isLight() && Theme.bg()==0xFFEEF1F7
+            && Theme.card()==0xFFFFFFFF && Theme.txt()==0xFF1B2A4A
+            && Theme.violet()==0xFF1B2A4A);
+        Theme.light=false; Theme.mode="dark";
+        check("v60 theme dark navy palette",
+            Theme.bg()==0xFF0C1424 && Theme.card()==0xFF16233C
+            && Theme.txt()==0xFFF2F5FB);
+        Theme.light=true; Theme.mode="light";
 
         // ---- v4.9 Psiphon protocol preference + Beast workers ----
         check("v49 proto auto no limit override",
@@ -758,16 +766,18 @@ public class TestMain {
         // ---- v4.9 theme amoled + accent ----
         check("v49 theme normalize",
             "amoled".equals(Theme.normalizeMode("amoled"))
-            && "dark".equals(Theme.normalizeMode("bogus"))
+            && "light".equals(Theme.normalizeMode("bogus"))
             && "teal".equals(Theme.normalizeAccent("teal"))
-            && "violet".equals(Theme.normalizeAccent(null)));
+            && "navy".equals(Theme.normalizeAccent(null))
+            && "navy".equals(Theme.normalizeAccent("violet")));
         Theme.mode="amoled"; Theme.amoled=true; Theme.light=false;
         check("v49 amoled true black",
             Theme.bg()==0xFF000000 && Theme.bgTop()==0xFF000000
             && Theme.card()!=0xFF000000);
         Theme.mode="dark"; Theme.amoled=false;
         check("v49 accent swatches distinct",
-            Theme.accentSwatch("violet")!=Theme.accentSwatch("teal")
+            Theme.accentSwatch("navy")==0xFF1B2A4A
+            && Theme.accentSwatch("navy")!=Theme.accentSwatch("teal")
             && Theme.accentSwatch("blue")!=Theme.accentSwatch("rose"));
         for (String ac : Theme.ACCENTS) {
             Theme.accent=ac; Theme.light=false; Theme.amoled=false;
@@ -777,7 +787,7 @@ public class TestMain {
             check("v49 accent "+ac+" contrast light",
                 Theme.contrast(Theme.violet(), Theme.bg())>4.5);
         }
-        Theme.accent="violet"; Theme.light=false; Theme.mode="dark";
+        Theme.accent="navy"; Theme.light=false; Theme.mode="dark";
         check("v49 contrast sanity",
             Theme.contrast(0xFFFFFFFF,0xFF000000)>20.9
             && Theme.contrast(0xFF000000,0xFF000000)==1.0);
@@ -936,16 +946,19 @@ public class TestMain {
             && pr.profiles.get(1)==sp2 && pr.profiles.get(2)==sp1
             && pr.profiles.get(3)==spUntested
             && Subscriptions.sortAndPrune(null).profiles.isEmpty());
-        // ---- v5.0 light hero ----
-        Theme.light=true; Theme.mode="light";
-        check("v50 light hero text dark on light",
-            Theme.contrast(Theme.heroTxt(),0xFFF4F5FB)>7
-            && Theme.contrast(Theme.heroMuted(),0xFFF4F5FB)>4.5
-            && Theme.contrast(Theme.heroTeal(),0xFFF4F5FB)>4.5
-            && Theme.contrast(Theme.heroBlue(),0xFFF4F5FB)>4.5);
+        // ---- v6.0 navy header text ----
+        Theme.light=true; Theme.mode="light"; Theme.amoled=false;
+        check("v60 light header navy on gray-blue",
+            Theme.heroTxt()==0xFF1B2A4A
+            && Theme.contrast(Theme.heroTxt(),Theme.bg())>7
+            && Theme.contrast(Theme.heroMuted(),Theme.bg())>4.5
+            && Theme.contrast(Theme.heroTeal(),Theme.bg())>4.5
+            && Theme.contrast(Theme.heroBlue(),Theme.bg())>4.5);
         Theme.light=false; Theme.mode="dark";
-        check("v50 dark hero unchanged",
-            Theme.heroTxt()==0xFFF5F4FF && Theme.heroTeal()==0xFF35E9BB);
+        check("v60 dark header pale on navy",
+            Theme.heroTxt()==0xFFF2F5FB
+            && Theme.contrast(Theme.heroTxt(),Theme.bg())>7
+            && Theme.heroTeal()==0xFF35E9BB);
         String[] v50fa={"دانلینک","آپلینک","لینک‌های اشتراک Xray",
             "به‌روزرسانی اشتراک‌ها","افزودن لینک اشتراک",
             "حذف این اشتراک","ذخیره و به‌روزرسانی"};
@@ -1005,6 +1018,44 @@ public class TestMain {
             && mig2.contains(Subscriptions.DEFAULTS[3])
             && !mig2.contains(Subscriptions.DEFAULTS[0])
             && mig2.contains("https://mine.example.com/sub.txt"));
+        // ---- v6.0 navy palette / contrast / power ring ----
+        Theme.accent="navy";
+        for (String md : Theme.MODES) {
+            Theme.mode=md; Theme.light="light".equals(md);
+            Theme.amoled="amoled".equals(md);
+            check("v60 "+md+" text contrast",
+                Theme.contrast(Theme.txt(),Theme.bg())>7
+                && Theme.contrast(Theme.txt(),Theme.card())>7
+                && Theme.contrast(Theme.muted(),Theme.card())>4.5);
+            check("v60 "+md+" accent + button contrast",
+                Theme.contrast(Theme.violet(),Theme.bg())>4.5
+                && Theme.contrast(0xFFFFFFFF,Theme.violetDeep())>4.5
+                && Theme.contrast(0xFFFFFFFF,Theme.btnEnd())>4.5);
+            check("v60 "+md+" power ring/glyph contrast",
+                Theme.contrast(Theme.powerGlyph(0),Theme.powerFace())>4.5
+                && Theme.contrast(Theme.powerGlyph(1),Theme.powerFace())>3
+                && Theme.contrast(Theme.powerGlyph(2),Theme.powerFace())>3
+                && Theme.powerRing(0)!=Theme.powerRing(1)
+                && Theme.powerRing(1)!=Theme.powerRing(2));
+            check("v60 "+md+" gauge/chart visible",
+                Theme.contrast(Theme.gaugeArc(),Theme.card())>3
+                && Theme.contrast(Theme.chartBar(),Theme.card())>3
+                && Theme.chartBar()!=Theme.chartBarAlt());
+        }
+        Theme.mode="light"; Theme.light=true; Theme.amoled=false;
+        check("v60 light navy identity",
+            Theme.NAVY==0xFF1B2A4A && Theme.primary()==Theme.NAVY
+            && Theme.powerRing(0)==Theme.NAVY
+            && Theme.powerFace()==0xFFFFFFFF
+            && Theme.card()==0xFFFFFFFF && Theme.bg()==0xFFEEF1F7
+            && Theme.selected()!=Theme.card());
+        Theme.mode="amoled"; Theme.light=false; Theme.amoled=true;
+        check("v60 amoled navy cards on true black",
+            Theme.bg()==0xFF000000 && Theme.card()==0xFF0A0F1A
+            && Theme.contrast(Theme.txt(),Theme.card())>7);
+        Theme.mode="light"; Theme.light=true; Theme.amoled=false;
+        check("v60 i18n timer + navy accent",
+            I18n.has("زمان اتصال") && I18n.has("سرمه‌ای"));
         System.out.println("RESULT pass="+pass+" fail="+fail);
         if (fail>0) System.exit(1);
     }

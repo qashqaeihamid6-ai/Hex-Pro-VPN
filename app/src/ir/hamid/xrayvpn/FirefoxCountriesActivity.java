@@ -30,12 +30,13 @@ import java.util.concurrent.Executors;
  * v4.0 Firefox country picker (owner design): search fa/en, automatic
  * first, flag + name + ping rows sorted fastest first, ping bands
  * green <150 / yellow 150-299 / red >=300 / gray no-response at the
- * end, retest button, purple selected highlight, confirm button.
+ * end, retest button, navy selected highlight, confirm button.
+ * v6.0: white server-list card with flags on gray-blue.
  * Ping = best TCP connect time of up to 2 sampled servers per country.
  */
 public class FirefoxCountriesActivity extends Activity {
 
-    // v4.6: Theme palette (dark default / light), refreshed in
+    // v6.0: Theme palette (light default / dark / AMOLED), refreshed in
     // onCreate before any view is built.
     private static int BG = Theme.bg();
     private static int CARD = Theme.card();
@@ -166,7 +167,7 @@ public class FirefoxCountriesActivity extends Activity {
         listBox.setLayoutDirection(dir());
         GradientDrawable lbg = new GradientDrawable();
         lbg.setColor(CARD);
-        lbg.setCornerRadius(dp(20));
+        lbg.setCornerRadius(dp(18));
         lbg.setStroke(Math.max(1, dp(1)), BORDER);
         listBox.setBackground(lbg);
         listBox.setPadding(dp(6), dp(6), dp(6), dp(6));
@@ -181,7 +182,7 @@ public class FirefoxCountriesActivity extends Activity {
         GradientDrawable cbg = new GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 new int[]{Theme.btnStart(), Theme.btnEnd()});
-        cbg.setCornerRadius(dp(20));
+        cbg.setCornerRadius(dp(16));
         confirm.setBackground(cbg);
         confirm.setPadding(dp(16), dp(16), dp(16), dp(16));
         confirmTv = tv("", 16, Color.WHITE, true);

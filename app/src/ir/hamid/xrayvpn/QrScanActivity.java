@@ -41,7 +41,7 @@ import java.util.EnumMap;
 import java.util.Map;
 
 /**
- * QR scanner for Xray configs (v2.6, violet-glass restyle in v2.7 with
+ * QR scanner for Xray configs (v6.0 navy overlay, with
  * flashlight toggle): Camera2 preview + ZXing core
  * decoder (Apache-2.0, bundled; no Play Services needed). Returns the
  * decoded text to MainActivity, which imports it through QrContent /
@@ -55,11 +55,11 @@ public class QrScanActivity extends Activity {
     // Camera overlay is intentionally dark in both themes (v4.6):
     // light text over the darkened preview stays readable whatever
     // the camera sees, so these do not follow Theme.
-    private static final int BG = Color.parseColor("#0B0714");
-    private static final int TXT = Color.parseColor("#F5F2FF");
-    private static final int MUTED = Color.parseColor("#A79FC0");
-    private static final int VIOLET = Color.parseColor("#B79CFF");
-    private static final int BORDER = Color.parseColor("#33265E");
+    private static final int BG = Color.parseColor("#0C1424");
+    private static final int TXT = Color.parseColor("#F2F5FB");
+    private static final int MUTED = Color.parseColor("#A9B7CF");
+    private static final int VIOLET = Color.parseColor("#A8C0EA");
+    private static final int BORDER = Color.parseColor("#2A3D61");
 
     private TextureView preview;
     private TextView statusTv;
@@ -103,9 +103,9 @@ public class QrScanActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Dark violet wash over the camera preview.
+        // Dark navy wash over the camera preview.
         View wash = new View(this);
-        wash.setBackgroundColor(Color.parseColor("#660B0714"));
+        wash.setBackgroundColor(Color.parseColor("#660C1424"));
         root.addView(wash, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -137,7 +137,7 @@ public class QrScanActivity extends Activity {
         FrameLayout torch = new FrameLayout(this);
         GradientDrawable torchBg = new GradientDrawable();
         torchBg.setShape(GradientDrawable.OVAL);
-        torchBg.setColor(Color.parseColor("#B3171126"));
+        torchBg.setColor(Color.parseColor("#B316233C"));
         torchBg.setStroke(Math.max(1, dp(1)), BORDER);
         torch.setBackground(torchBg);
         torchIcon = new IconView(this, IconView.FLASH, MUTED);
@@ -156,7 +156,7 @@ public class QrScanActivity extends Activity {
         View spacer1 = new View(this);
         overlay.addView(spacer1, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        // Scan frame: violet corner brackets + sweeping scan line.
+        // Scan frame: pale corner brackets + sweeping scan line.
         UiViews.ScanFrameView frame = new UiViews.ScanFrameView(this);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(dp(272), dp(272));
         flp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -189,8 +189,8 @@ public class QrScanActivity extends Activity {
         cancel.setGravity(Gravity.CENTER);
         cancel.setPadding(dp(16), dp(14), dp(16), dp(14));
         GradientDrawable btn = new GradientDrawable();
-        btn.setColor(Color.parseColor("#B3171126"));
-        btn.setCornerRadius(dp(22));
+        btn.setColor(Color.parseColor("#B316233C"));
+        btn.setCornerRadius(dp(16));
         btn.setStroke(Math.max(1, dp(1)), BORDER);
         cancel.setBackground(btn);
         cancel.addView(tv(I18n.t("لغو و بازگشت"), 15, TXT, true));
@@ -216,7 +216,7 @@ public class QrScanActivity extends Activity {
         FrameLayout f = new FrameLayout(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(Color.parseColor("#B3171126"));
+        bg.setColor(Color.parseColor("#B316233C"));
         bg.setStroke(Math.max(1, dp(1)), BORDER);
         f.setBackground(bg);
         IconView iv = new IconView(this, icon, color);

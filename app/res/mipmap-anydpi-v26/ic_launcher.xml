@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v4.5 adaptive icon (API 26+): existing launcher art as
-     foreground over the app background colour. Pre-26 devices
-     keep using mipmap-xxxhdpi/ic_launcher.png. -->
+<!-- v6.0 adaptive icon: navy ring + power on light gray-blue. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_tile" />
 </adaptive-icon>

@@ -1,3 +1,70 @@
+# Hex Pro VPN 6.0 — clean navy theme redesign (2027-01-01)
+
+VersionCode 32, versionName 6.0, minSdk 24, targetSdk 34. Same
+package (`ir.hamid.xrayvpn`) and signing certificate as 5.2,
+installs over it preserving data. Output APK:
+`HamidVPN-Pro-v6.0.apk`. JVM tests: 404, run inside `build.sh`
+before every build. Presentation only — all engines, Xray
+subscriptions, Firefox, live stats, connection history, widget
+and Quick Settings tile are preserved unchanged.
+
+Logo: new navy ring + power launcher/in-app/widget/tile mark on light gray-blue, matching the theme.
+
+Changes in 6.0 (owner reference image used for style/ideas only;
+own implementation, no copied assets):
+- **New default look: clean light navy.** Soft gray-blue
+  background (`#EEF1F7`), white cards, deep navy primary
+  (`#1B2A4A`). Light is the default for a fresh install; a
+  stored dark/AMOLED choice is kept, and both variants are
+  re-tuned to navy (deep-navy dark, true-black AMOLED with
+  navy cards). The old stored "violet" accent migrates to the
+  new "navy" accent; teal/blue/rose accents remain.
+- **Home rebuilt to the reference layout:** connecting timer
+  on top (always visible, `00:00:00` idle, connecting elapsed,
+  then connected duration), white server/engine card with the
+  exit-country flag, side-by-side download/upload cards with
+  live rates (honest zero while idle), and a circular power
+  button with a thick navy ring (blue progress arc while
+  connecting, deep teal when connected) replacing the violet
+  mountain/hex hero. Exit IP + hide-IP eye, engine display,
+  stage/error/first-run notices all kept.
+- **Every screen follows the palette:** profiles (white server
+  rows, globe tile, navy selected border), Firefox tab +
+  country picker (white list card, flags, ping pills) +
+  Mozilla sign-in fallback sheet, tools (history bar chart now
+  navy/pale alternating bars), speed test (thick navy gauge
+  arc in a white card), guide, log/diagnostics, settings
+  (light first, navy accent swatch), bottom sheets and inputs,
+  QR scanner overlay (dark navy), home-screen widget (white
+  card, thick navy ring), QS tile (ring + power), launcher
+  background navy. Minimal bottom nav: soft navy selected pill,
+  no glow line.
+- **Tests:** palette/contrast coverage extended — per-mode
+  (light/dark/AMOLED) text, accent, button, power ring/glyph,
+  gauge and chart contrast, navy identity, AMOLED true black,
+  accent migration, new i18n entries (404 total).
+
+Unproven on a real phone: the new layout on small/large
+screens, light-default first launch, dark/AMOLED variants,
+widget/tile appearance, and every engine flow (unchanged code,
+but not re-tested on device for this theme release).
+
+## نسخه ۶٫۰ — فارسی
+
+- ظاهر جدید روشن و سرمه‌ای: پس‌زمینه‌ی خاکستری-آبی ملایم،
+  کارت‌های سفید و رنگ اصلی سرمه‌ای تیره. برای نصب تازه، تم
+  روشن پیش‌فرض است؛ انتخاب قبلی تیره/AMOLED حفظ می‌شود و هر
+  دو حالت با پالت سرمه‌ای بازتنظیم شده‌اند.
+- صفحه‌ی اصلی مثل طرح مرجع: تایمر اتصال بالا، کارت سفید
+  سرور/موتور با پرچم کشور خروجی، کارت‌های دانلود/آپلود کنار
+  هم با سرعت زنده، و دکمه‌ی اتصال دایره‌ای با حلقه‌ی ضخیم
+  سرمه‌ای (هنگام اتصال آبی، بعد از اتصال سبزآبی) به‌جای
+  هیروی بنفش کوهستانی/شش‌ضلعی.
+- همه‌ی صفحه‌ها (پروفایل‌ها، فایرفاکس و کشورها، ابزارها و
+  نمودار تاریخچه، تست سرعت، راهنما، لاگ، تنظیمات، شیت‌ها،
+  اسکن QR، ویجت و تایل) با همین پالت هماهنگ شده‌اند و
+  ناوبری پایین مینیمال شده است. هیچ قابلیتی حذف نشده است.
+
 # Hex Pro VPN 5.2 — Firefox pass-refresh routing, subscription update reliability (2026-12-31)
 
 VersionCode 31, versionName 5.2, minSdk 24, targetSdk 34. Same

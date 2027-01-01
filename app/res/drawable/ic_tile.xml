@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- v4.9 QS tile icon: hexagon + power, single-colour vector. -->
+<!-- v6.0 QS tile icon: ring + power glyph, single-colour vector. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24"
     android:tint="#FFFFFF">
     <path android:fillColor="#FFFFFF"
-        android:pathData="M12,2 L20.5,7 L20.5,17 L12,22 L3.5,17 L3.5,7 Z
-            M12,6.2 a1.1,1.1 0 1,0 0.01,0 M8.6,9.2 a4.6,4.6 0 1,0 6.8,0
-            L13.9,10.6 a2.9,2.9 0 1,1 -3.8,0 Z" />
+        android:pathData="M12,2 a10,10 0 1,0 0.01,0 Z
+            M12,5.2 a6.8,6.8 0 1,1 -0.01,0 Z
+            M11,7.4 h2 v5 h-2 Z
+            M8.7,10.2 a4.4,4.4 0 1,0 6.6,0 L13.9,11.5 a2.8,2.8 0 1,1 -3.8,0 Z" />
 </vector>

@@ -332,7 +332,7 @@ public class IconView extends View {
                     float kx = i == 1 ? 8f : 15f;
                     c.drawLine(ox + 4 * u, oy + y * u, ox + 20 * u, oy + y * u, paint);
                     paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(0xFF17102E);
+                    paint.setColor(Theme.card());
                     c.drawCircle(ox + kx * u, oy + y * u, 2.5f * u, paint);
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setColor(color);
