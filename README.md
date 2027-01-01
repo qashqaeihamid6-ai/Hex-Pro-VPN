@@ -61,11 +61,9 @@
 
 ## 📸 نما
 
-<!-- اسکرین‌شات‌ها اینجا قرار می‌گیرند: docs/screenshots/ -->
-
-| خانه | انتخاب موتور | فایرفاکس |
+| خانه — آماده‌ی اتصال | خانه — متصل (سایفون روی WARP، بریتانیا) | موتورهای اتصال |
 |:---:|:---:|:---:|
-| _به‌زودی_ | _به‌زودی_ | _به‌زودی_ |
+| <img src="docs/screenshots/home-disconnected.svg" width="260" alt="صفحه‌ی خانه‌ی Hex Pro VPN، آماده‌ی اتصال"> | <img src="docs/screenshots/home-connected.svg" width="260" alt="صفحه‌ی خانه‌ی Hex Pro VPN، متصل با سایفون روی WARP، خروجی بریتانیا"> | <img src="docs/screenshots/engines.svg" width="260" alt="انتخاب موتور اتصال در Hex Pro VPN"> |
 
 ## ⬇️ دانلود و نصب
 
